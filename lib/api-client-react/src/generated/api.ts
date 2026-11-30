@@ -63,6 +63,7 @@ import type {
   AppreciationInput,
   AppreciationResult,
   ArchiveWhisp200,
+  BadgeCountsResponse,
   BroadcastTextWhispInput,
   BroadcastTextWhispResult,
   BugIssue,
@@ -8318,6 +8319,84 @@ export function useGetMyUnreadNotificationCount<TData = Awaited<ReturnType<typeo
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
   const queryOptions = getGetMyUnreadNotificationCountQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetMyBadgesUrl = () => {
+
+
+
+
+  return `/api/user/badges`
+}
+
+/**
+ * The single badge poll target for the app shell — replaces polling /user/notifications/unread-count, /whisper-box/unread-count and /whisps/received-unread-count separately (those stay for older cached clients). Each count is computed by the same server function as its standalone endpoint, so the numbers always match.
+ * @summary Every nav-badge count in one lightweight request
+ */
+export const getMyBadges = async ( options?: RequestInit): Promise<BadgeCountsResponse> => {
+
+  return customFetch<BadgeCountsResponse>(getGetMyBadgesUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetMyBadgesQueryKey = () => {
+    return [
+    `/api/user/badges`
+    ] as const;
+    }
+
+
+export const getGetMyBadgesQueryOptions = <TData = Awaited<ReturnType<typeof getMyBadges>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getMyBadges>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetMyBadgesQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getMyBadges>>> = ({ signal }) => getMyBadges({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getMyBadges>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetMyBadgesQueryResult = NonNullable<Awaited<ReturnType<typeof getMyBadges>>>
+export type GetMyBadgesQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary Every nav-badge count in one lightweight request
+ */
+
+export function useGetMyBadges<TData = Awaited<ReturnType<typeof getMyBadges>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getMyBadges>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetMyBadgesQueryOptions(options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 

@@ -20,9 +20,12 @@ function onlineSince() {
 }
 
 // GET /api/admin/visitors/online — a bare count, meant to be polled far
-// more often than the fuller list below (the frontend polls this ~1s). A
-// single indexed range-scan COUNT is cheap enough for that cadence; the
-// list endpoint below is not, and stays on a slower poll.
+// more often than the fuller list below (the frontend polls this every 15s
+// while the Analytics page is visible — it used to be ~1s, but visitors
+// themselves only ping every 2 minutes now, so a faster read side just
+// burns billed requests and keeps the database awake without making the
+// number any fresher). A single indexed range-scan COUNT; the list endpoint
+// below is heavier and stays on a slower poll.
 router.get("/online", async (_req, res): Promise<void> => {
   const [{ count: onlineCount } = { count: 0 }] = await db
     .select({ count: count() })
@@ -34,9 +37,9 @@ router.get("/online", async (_req, res): Promise<void> => {
 // GET /api/admin/visitors — the fuller live roster: per-country and
 // per-device breakdowns of everyone currently online, plus the most recent
 // individual sessions for a live feed. Two aggregate GROUP BYs and one
-// LIMITed list, all still constrained to the same online window/index — not
-// cheap enough for a ~1s poll like /online above, so the frontend polls
-// this on a slower cadence (5-10s).
+// LIMITed list, all still constrained to the same online window/index —
+// heavier than /online above, so the frontend polls this on a slower
+// cadence (30s).
 router.get("/", async (_req, res): Promise<void> => {
   const [byCountry, byDevice, recent] = await Promise.all([
     db

@@ -29,6 +29,8 @@ import { updateWhispererAvatar, isWhisperBoxHandlePersonalized } from "../lib/wh
 import { normalizePhoneE164 } from "../lib/phone";
 import { startPhoneVerification, checkPhoneVerification } from "../lib/phoneVerification";
 import { phoneVerificationLimiter, confirmPhoneVerificationLimiter } from "../lib/rateLimit";
+import { countWhisperBoxUnread } from "./whisperBox";
+import { countReceivedWhispUnread } from "./whisps";
 
 const router = Router();
 
@@ -663,11 +665,8 @@ router.get("/notifications", requireAuth, async (req, res): Promise<void> => {
 // that means "someone replied" specifically — an open/watch notification
 // lighting up the Replies tab would send the user looking for a message
 // that isn't there.
-router.get("/notifications/unread-count", requireAuth, async (req, res): Promise<void> => {
-  const { userId } = getAuth(req);
-  const user = await ensureUser(userId!, req);
-
-  const unreadOnly = and(visibleToUser(user.id), isNull(notificationReadsTable.id));
+async function countUnreadNotifications(userId: string): Promise<{ unreadCount: number; unreadReplyCount: number }> {
+  const unreadOnly = and(visibleToUser(userId), isNull(notificationReadsTable.id));
 
   const [row, replyRow] = await Promise.all([
     db
@@ -675,7 +674,7 @@ router.get("/notifications/unread-count", requireAuth, async (req, res): Promise
       .from(notificationsTable)
       .leftJoin(
         notificationReadsTable,
-        and(eq(notificationReadsTable.notificationId, notificationsTable.id), eq(notificationReadsTable.userId, user.id)),
+        and(eq(notificationReadsTable.notificationId, notificationsTable.id), eq(notificationReadsTable.userId, userId)),
       )
       .where(unreadOnly)
       .then((r) => r[0]),
@@ -684,13 +683,52 @@ router.get("/notifications/unread-count", requireAuth, async (req, res): Promise
       .from(notificationsTable)
       .leftJoin(
         notificationReadsTable,
-        and(eq(notificationReadsTable.notificationId, notificationsTable.id), eq(notificationReadsTable.userId, user.id)),
+        and(eq(notificationReadsTable.notificationId, notificationsTable.id), eq(notificationReadsTable.userId, userId)),
       )
       .where(and(unreadOnly, eq(notificationsTable.kind, "reply")))
       .then((r) => r[0]),
   ]);
 
-  res.json({ unreadCount: row?.count ?? 0, unreadReplyCount: replyRow?.count ?? 0 });
+  return { unreadCount: row?.count ?? 0, unreadReplyCount: replyRow?.count ?? 0 };
+}
+
+// Kept for older cached bundles — current clients poll GET /user/badges
+// below instead, which returns these same two numbers alongside the other
+// nav-badge counts.
+router.get("/notifications/unread-count", requireAuth, async (req, res): Promise<void> => {
+  const { userId } = getAuth(req);
+  const user = await ensureUser(userId!, req);
+
+  res.json(await countUnreadNotifications(user.id));
+});
+
+// GET /api/user/badges — every nav-badge count in ONE request: the bell /
+// Replies counts above, the Whisper Box inbox count (routes/whisperBox.ts's
+// countWhisperBoxUnread) and the received-whisps "My Whisps" count
+// (routes/whisps.ts's countReceivedWhispUnread). The app shell used to poll
+// those three endpoints separately every 60s from every signed-in tab —
+// three billed requests (each with its own auth + ensureUser round trip)
+// per minute, which on an autoscale deployment with a metered database was
+// most of the app's idle cost. Each count is the very same function its
+// standalone endpoint uses, so the badge here can never disagree with the
+// one an older client computes from the old endpoints, and the counts run
+// in parallel off a single ensureUser.
+router.get("/badges", requireAuth, async (req, res): Promise<void> => {
+  const { userId } = getAuth(req);
+  const user = await ensureUser(userId!, req);
+
+  const [notifications, whisperBoxUnreadCount, receivedWhispUnreadCount] = await Promise.all([
+    countUnreadNotifications(user.id),
+    countWhisperBoxUnread(user.id),
+    countReceivedWhispUnread(user.id),
+  ]);
+
+  res.json({
+    notificationUnreadCount: notifications.unreadCount,
+    unreadReplyCount: notifications.unreadReplyCount,
+    whisperBoxUnreadCount,
+    receivedWhispUnreadCount,
+  });
 });
 
 // POST /api/user/notifications/:id/read

@@ -2419,6 +2419,17 @@ export interface UnreadNotificationCountResponse {
   unreadReplyCount: number;
 }
 
+export interface BadgeCountsResponse {
+  /** Same as unreadCount from /user/notifications/unread-count (bell + OS badge). */
+  notificationUnreadCount: number;
+  /** Same as unreadReplyCount from /user/notifications/unread-count (Replies tab). */
+  unreadReplyCount: number;
+  /** Same as unreadCount from /whisper-box/unread-count. */
+  whisperBoxUnreadCount: number;
+  /** Same as unreadCount from /whisps/received-unread-count. */
+  receivedWhispUnreadCount: number;
+}
+
 export interface UnreadWhispCountResponse {
   unreadCount: number;
 }

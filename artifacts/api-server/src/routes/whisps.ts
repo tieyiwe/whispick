@@ -392,19 +392,27 @@ router.get("/", requireAuth, async (req, res): Promise<void> => {
 // routes/public.ts's hasOpenedBefore reads, so the badge clears the moment
 // the recipient actually opens the whisp, not when some separate
 // notification gets dismissed — and not yet expired.
-router.get("/received-unread-count", requireAuth, async (req, res): Promise<void> => {
-  const { userId } = getAuth(req);
-  const user = await ensureUser(userId!, req);
-
+//
+// The count itself lives in countReceivedWhispUnread so GET /user/badges
+// (routes/user.ts) — the one combined badge poll current clients use — can
+// reuse the exact same predicate instead of a copy that could drift. This
+// endpoint stays for older cached bundles that still poll it directly.
+export async function countReceivedWhispUnread(userId: string): Promise<number> {
   const row = await db
     .select({ count: count() })
     .from(whispsTable)
     .where(
-      and(receivedBy(user.id), isNull(whispsTable.recipientArchivedAt), receivedUnread()),
+      and(receivedBy(userId), isNull(whispsTable.recipientArchivedAt), receivedUnread()),
     )
     .then((r) => r[0]);
+  return row?.count ?? 0;
+}
 
-  res.json({ unreadCount: row?.count ?? 0 });
+router.get("/received-unread-count", requireAuth, async (req, res): Promise<void> => {
+  const { userId } = getAuth(req);
+  const user = await ensureUser(userId!, req);
+
+  res.json({ unreadCount: await countReceivedWhispUnread(user.id) });
 });
 
 // POST /api/whisps/:id/pin — toggles pin for whichever role (sender or

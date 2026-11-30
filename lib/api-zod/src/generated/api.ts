@@ -2709,6 +2709,18 @@ export const GetMyUnreadNotificationCountResponse = zod.object({
 
 
 /**
+ * The single badge poll target for the app shell — replaces polling /user/notifications/unread-count, /whisper-box/unread-count and /whisps/received-unread-count separately (those stay for older cached clients). Each count is computed by the same server function as its standalone endpoint, so the numbers always match.
+ * @summary Every nav-badge count in one lightweight request
+ */
+export const GetMyBadgesResponse = zod.object({
+  "notificationUnreadCount": zod.number().describe('Same as unreadCount from \/user\/notifications\/unread-count (bell + OS badge).'),
+  "unreadReplyCount": zod.number().describe('Same as unreadReplyCount from \/user\/notifications\/unread-count (Replies tab).'),
+  "whisperBoxUnreadCount": zod.number().describe('Same as unreadCount from \/whisper-box\/unread-count.'),
+  "receivedWhispUnreadCount": zod.number().describe('Same as unreadCount from \/whisps\/received-unread-count.')
+})
+
+
+/**
  * Lets a send screen hide the one-time SMS opt-in checkbox for a recipient the sender has confirmed before. Returns the subset of the submitted numbers that already have a stored consent for this sender. Reports only the caller's own prior attestations — never whether a number is a registered account.
  * @summary Which of these phone numbers this sender has already given one-time SMS consent for
  */

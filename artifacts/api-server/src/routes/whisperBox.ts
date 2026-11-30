@@ -205,16 +205,24 @@ router.get("/whisper-box", requireAuth, async (req, res): Promise<void> => {
 
 // GET /api/whisper-box/unread-count — a lightweight poll target for a nav
 // badge, mirroring GET /user/notifications/unread-count's shape.
+//
+// The count itself lives in countWhisperBoxUnread so GET /user/badges
+// (routes/user.ts) — the one combined badge poll current clients use — can
+// reuse the exact same query instead of a copy that could drift. This
+// endpoint stays for older cached bundles that still poll it directly.
+export async function countWhisperBoxUnread(userId: string): Promise<number> {
+  const [{ count: unreadCount } = { count: 0 }] = await db
+    .select({ count: count() })
+    .from(whisperBoxMessagesTable)
+    .where(and(eq(whisperBoxMessagesTable.recipientUserId, userId), eq(whisperBoxMessagesTable.status, "unread"), excludeRemoved()));
+  return unreadCount;
+}
+
 router.get("/whisper-box/unread-count", requireAuth, async (req, res): Promise<void> => {
   const { userId: clerkId } = getAuth(req);
   const user = await ensureUser(clerkId!, req);
 
-  const [{ count: unreadCount } = { count: 0 }] = await db
-    .select({ count: count() })
-    .from(whisperBoxMessagesTable)
-    .where(and(eq(whisperBoxMessagesTable.recipientUserId, user.id), eq(whisperBoxMessagesTable.status, "unread"), excludeRemoved()));
-
-  res.json({ unreadCount });
+  res.json({ unreadCount: await countWhisperBoxUnread(user.id) });
 });
 
 // POST /api/whisper-box/:id/read

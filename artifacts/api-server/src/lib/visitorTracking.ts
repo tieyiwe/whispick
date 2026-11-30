@@ -1,12 +1,17 @@
 import { lookupGeoIp } from "./geoip";
 
-// A ping older than this no longer counts as "currently on the platform" —
-// short enough to read as genuinely live, long enough to comfortably survive
-// a few missed pings (tab backgrounded, a slow network blip) without a
-// visitor flickering in and out of the count. PING_INTERVAL_MS on the
-// frontend is what actually keeps a row fresh; this window just needs to be
-// a multiple of it with margin.
-export const VISITOR_ONLINE_WINDOW_MS = 2 * 60 * 1000;
+// A ping older than this no longer counts as "currently on the platform".
+// The frontend (components/shared/VisitorPing.tsx) pings on mount, whenever
+// the tab becomes visible again, and every 2 minutes while it stays visible
+// — a deliberately slow heartbeat, because every ping is a billed request
+// that also wakes the production database, and a 20s heartbeat from every
+// open tab kept both awake around the clock. So this window has to cover
+// one full PING_INTERVAL_MS plus margin for a slow request / timer drift:
+// 3 minutes means a visible tab never flickers out of the count between two
+// pings, while a tab that was closed or backgrounded drops out within ~3
+// minutes of its last ping (backgrounded tabs stop pinging entirely). Keep
+// the two in step — if PING_INTERVAL_MS goes up, this must go up with it.
+export const VISITOR_ONLINE_WINDOW_MS = 3 * 60 * 1000;
 
 // A stable key a ping upserts onto, so one visitor's row updates in place
 // instead of the table growing one row per ping forever (see

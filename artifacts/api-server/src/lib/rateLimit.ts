@@ -37,7 +37,7 @@ export function resetRateLimitsForTests(): void {
 // There's no authenticated user here, so these are IP-keyed by necessity.
 //
 // Reads and writes get separate budgets. One shared 60-per-5-minutes budget
-// counted every page load, every poll and the 20-second visitor heartbeat
+// counted every page load, every poll and the visitor heartbeat
 // together, so a visitor reading a few debates, or a whole carrier-NAT /
 // campus network opening the same viral link, hit 429s on plain page
 // views. Reads are cheap and idempotent: a generous ceiling still bounds a
@@ -67,9 +67,13 @@ export const publicEndpointLimiter: RequestHandler = (req, res, next) => {
   publicReadLimiter(req, res, (err?: unknown) => (err ? next(err) : publicWriteLimiter(req, res, next)));
 };
 
-// One heartbeat per open tab every 20s is 15 per 5 minutes; this allows ~40
-// tabs per address (a carrier NAT or campus network is many people) while
-// still bounding how hard one address can flood the live-visitor count.
+// Sized for the OLD 20s heartbeat (15 per tab per 5 minutes, ~40 tabs per
+// address) and deliberately left there: current clients ping every 2
+// minutes plus once per return-to-visible (components/shared/
+// VisitorPing.tsx), so the same ceiling now covers far more tabs behind one
+// carrier NAT / campus network, while older cached bundles still on the
+// 20s cadence keep working. It still bounds how hard one address can flood
+// the live-visitor count.
 export const visitorPingLimiter = createLimiter({
   windowMs: 5 * 60 * 1000,
   limit: 600,

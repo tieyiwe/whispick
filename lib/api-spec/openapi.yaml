@@ -2878,6 +2878,25 @@ paths:
               schema:
                 $ref: "#/components/schemas/UnreadNotificationCountResponse"
 
+  /user/badges:
+    get:
+      operationId: getMyBadges
+      tags: [user]
+      summary: Every nav-badge count in one lightweight request
+      description: >-
+        The single badge poll target for the app shell — replaces polling
+        /user/notifications/unread-count, /whisper-box/unread-count and
+        /whisps/received-unread-count separately (those stay for older
+        cached clients). Each count is computed by the same server function
+        as its standalone endpoint, so the numbers always match.
+      responses:
+        "200":
+          description: Badge counts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BadgeCountsResponse"
+
   /user/sms-consent/check:
     post:
       operationId: checkSmsConsent
@@ -8625,6 +8644,27 @@ components:
       required:
         - unreadCount
         - unreadReplyCount
+
+    BadgeCountsResponse:
+      type: object
+      properties:
+        notificationUnreadCount:
+          type: integer
+          description: Same as unreadCount from /user/notifications/unread-count (bell + OS badge).
+        unreadReplyCount:
+          type: integer
+          description: Same as unreadReplyCount from /user/notifications/unread-count (Replies tab).
+        whisperBoxUnreadCount:
+          type: integer
+          description: Same as unreadCount from /whisper-box/unread-count.
+        receivedWhispUnreadCount:
+          type: integer
+          description: Same as unreadCount from /whisps/received-unread-count.
+      required:
+        - notificationUnreadCount
+        - unreadReplyCount
+        - whisperBoxUnreadCount
+        - receivedWhispUnreadCount
 
     UnreadWhispCountResponse:
       type: object

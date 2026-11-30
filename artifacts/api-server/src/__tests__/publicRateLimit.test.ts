@@ -4,7 +4,7 @@ import app from "../app";
 
 // Public reads and writes have separate per-IP budgets (lib/rateLimit.ts):
 // browsing must never be throttled at the tight write ceiling, and the
-// 20-second visitor heartbeat must never spend the write budget.
+// visitor heartbeat must never spend the write budget.
 describe("public rate limits", () => {
   it("lets a visitor read well past the 60-request write budget", async () => {
     for (let i = 0; i < 80; i++) {

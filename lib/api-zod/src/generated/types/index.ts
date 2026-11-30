@@ -78,6 +78,7 @@ export * from './appreciationInput';
 export * from './appreciationResult';
 export * from './archiveWhisp200';
 export * from './avatarId';
+export * from './badgeCountsResponse';
 export * from './broadcastTextWhispInput';
 export * from './broadcastTextWhispInputAudience';
 export * from './broadcastTextWhispResult';
