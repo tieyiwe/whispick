@@ -22,7 +22,7 @@ import { ensureUser } from "../lib/ensureUser";
 import { getPublicAppUrl } from "../lib/publicUrl";
 import { deliverWhisperLink, findVerifiedRecipient, findVerifiedRecipientByEmail } from "../lib/deliver";
 import { revealRequestHookLine, newReplyHookLine } from "../lib/copy";
-import { categorizeWhispAsync } from "../lib/categorizeWhisp";
+import { categorizeWhispAsync, sharedTranscript } from "../lib/categorizeWhisp";
 import { moderateWhispAsync } from "../lib/moderation";
 import { needsDemographics } from "../lib/demographics";
 import { computeExpiresAt, isExpired, MAX_SCHEDULE_DAYS } from "../lib/expiration";
@@ -38,7 +38,7 @@ import { safeAssignOrGetSenderHandle } from "../lib/whispSenderHandle";
 import { hasSmsConsent, recordSmsConsent } from "../lib/smsConsent";
 import { disabledChannelError } from "../lib/messagingChannels";
 import { logger } from "../lib/logger";
-import { downloadObject } from "../lib/objectStorage";
+import { sendStoredObject } from "../lib/mediaServe";
 
 const router = Router();
 
@@ -869,6 +869,10 @@ router.post("/", requireAuth, createWhispLimiter, async (req, res): Promise<void
     );
   }
 
+  // Both passes below read the same video's transcript — fetch it once and
+  // hand the same promise to each instead of two identical YouTube fetches.
+  const transcript = sharedTranscript(effectiveVideoUrl, effectiveVideoPlatform);
+
   // Video content categorization (admin analytics only) runs independently
   // of delivery — it's about what the video is, not whether/when it's sent.
   void categorizeWhispAsync({
@@ -876,19 +880,23 @@ router.post("/", requireAuth, createWhispLimiter, async (req, res): Promise<void
     videoUrl: effectiveVideoUrl,
     videoTitle: effectiveVideoTitle,
     videoPlatform: effectiveVideoPlatform,
+    transcript,
   });
 
   // Content-safety pass — also independent of delivery, runs on every whisp
   // regardless of channel (a Circle Drop or Ghost Boost's note/title can be
   // just as much a policy problem as a Whisper Link's).
-  void moderateWhispAsync({
-    id,
-    senderId: user.id,
-    videoUrl: effectiveVideoUrl,
-    videoTitle: effectiveVideoTitle,
-    videoPlatform: effectiveVideoPlatform,
-    anonymousNote: data.anonymousNote ?? null,
-  });
+  void transcript.then((videoTranscript) =>
+    moderateWhispAsync({
+      id,
+      senderId: user.id,
+      videoUrl: effectiveVideoUrl,
+      videoTitle: effectiveVideoTitle,
+      videoPlatform: effectiveVideoPlatform,
+      videoTranscript,
+      anonymousNote: data.anonymousNote ?? null,
+    }),
+  );
 });
 
 // GET /api/whisps/stats
@@ -1114,16 +1122,12 @@ router.get("/:id/media", requireAuth, async (req, res): Promise<void> => {
     return;
   }
 
-  const bytes = await downloadObject(result.media.objectKey);
-  if (!bytes) {
-    res.status(503).json({ error: "Video storage is temporarily unavailable" });
-    return;
-  }
-
-  res.setHeader("Content-Type", result.media.mimeType);
-  res.setHeader("Content-Length", String(bytes.length));
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.send(bytes);
+  // ETag/304, private caching and Range (206) — see lib/mediaServe.ts.
+  await sendStoredObject(req, res, {
+    key: result.media.objectKey,
+    contentType: result.media.mimeType,
+    onMissing: () => res.status(503).json({ error: "Video storage is temporarily unavailable" }),
+  });
 });
 
 router.get("/:id/media/thumbnail", requireAuth, async (req, res): Promise<void> => {
@@ -1136,16 +1140,11 @@ router.get("/:id/media/thumbnail", requireAuth, async (req, res): Promise<void> 
     return;
   }
 
-  const bytes = await downloadObject(result.media.thumbnailObjectKey);
-  if (!bytes) {
-    res.status(503).json({ error: "Thumbnail storage is temporarily unavailable" });
-    return;
-  }
-
-  res.setHeader("Content-Type", "image/jpeg");
-  res.setHeader("Content-Length", String(bytes.length));
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.send(bytes);
+  await sendStoredObject(req, res, {
+    key: result.media.thumbnailObjectKey,
+    contentType: "image/jpeg",
+    onMissing: () => res.status(503).json({ error: "Thumbnail storage is temporarily unavailable" }),
+  });
 });
 
 // GET /api/whisps/:id/matches — aggregate-only Ghost Boost reach stats.

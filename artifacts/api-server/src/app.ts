@@ -36,9 +36,31 @@ app.disable("x-powered-by");
 // express.raw() needs for signature verification, so it's safe there.
 app.use(compression());
 
+// High-frequency, always-boring requests skip the per-request access log:
+// every open tab sends the visitor heartbeat, the health check and the
+// badge/unread-count polls several times a minute, and a 304 (a cache
+// revalidation — lib/mediaServe.ts) carries nothing worth reading.
+// Serializing and shipping a log line for each was CPU on every request plus
+// log volume, for lines nobody reads. Done with pino-http's per-response
+// level ("silent") rather than autoLogging.ignore, which decides before the
+// response exists: this way only the SUCCESSFUL ones go quiet, and a poll
+// that starts failing (4xx/5xx, or an error) is still logged exactly as
+// before. Every other request keeps pino-http's default level (info).
+const QUIET_PATHS = new Set(["/api/public/visitor-ping", "/api/healthz", "/api/user/badges"]);
+export function isQuietRequest(path: string, statusCode: number, err?: unknown): boolean {
+  if (err || statusCode >= 400) return false;
+  if (statusCode === 304) return true;
+  const bare = path.split("?")[0]!;
+  return QUIET_PATHS.has(bare) || bare.endsWith("/unread-count");
+}
+
 app.use(
   pinoHttp({
     logger,
+    // originalUrl, not url: by the time the response finishes, a mounted
+    // router has rewritten req.url relative to its own mount point.
+    customLogLevel: (req, res, err) =>
+      isQuietRequest((req as any).originalUrl ?? req.url ?? "", res.statusCode, err) ? "silent" : "info",
     serializers: {
       req(req) {
         return {

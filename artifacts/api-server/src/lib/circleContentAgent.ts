@@ -4,7 +4,7 @@ import { eq, and, gt, inArray } from "drizzle-orm";
 import { randomUUID } from "crypto";
 import { ensureSystemAgentUser } from "./systemUser";
 import { resolveVideoMeta, deriveVideoFields, ALLOWED_HOSTS, type VideoMetaOutcome } from "./videoMeta";
-import { categorizeWhispAsync } from "./categorizeWhisp";
+import { categorizeWhispAsync, sharedTranscript } from "./categorizeWhisp";
 import { moderateWhispAsync } from "./moderation";
 import { logger } from "./logger";
 
@@ -289,15 +289,20 @@ export async function postSingleCircleVideo(videoUrl: string, source: "admin_age
   // pass runs on every whisp regardless of channel (a Circle Drop's
   // title/note can be just as much a policy problem as any other whisp's),
   // so an AI-agent-sourced post isn't exempt from either.
-  void categorizeWhispAsync({ id, videoUrl, videoTitle: outcome.title, videoPlatform: derived.platform });
-  void moderateWhispAsync({
-    id,
-    senderId: systemUser.id,
-    videoUrl,
-    videoTitle: outcome.title,
-    videoPlatform: derived.platform,
-    anonymousNote: null,
-  });
+  // One shared transcript fetch for both (see lib/categorizeWhisp.ts).
+  const transcript = sharedTranscript(videoUrl, derived.platform);
+  void categorizeWhispAsync({ id, videoUrl, videoTitle: outcome.title, videoPlatform: derived.platform, transcript });
+  void transcript.then((videoTranscript) =>
+    moderateWhispAsync({
+      id,
+      senderId: systemUser.id,
+      videoUrl,
+      videoTitle: outcome.title,
+      videoPlatform: derived.platform,
+      videoTranscript,
+      anonymousNote: null,
+    }),
+  );
 
   return { id };
 }

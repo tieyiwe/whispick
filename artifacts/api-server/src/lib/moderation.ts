@@ -84,8 +84,14 @@ export async function moderateWhispAsync(whisp: ModeratableWhisp): Promise<void>
   }
 
   // Nothing to assess for an upload-only send with no title/note — there's
-  // no scrapable transcript for a platform we don't support either way.
-  const transcript = whisp.videoTranscript ?? (await fetchTranscript(whisp.videoUrl, whisp.videoPlatform).catch(() => null));
+  // no scrapable transcript for a platform we don't support either way. An
+  // explicit null videoTranscript means the caller already fetched and got
+  // nothing (lib/categorizeWhisp.ts's sharedTranscript) — don't refetch;
+  // only an absent one (undefined) triggers a fetch here.
+  const transcript =
+    whisp.videoTranscript !== undefined
+      ? whisp.videoTranscript
+      : await fetchTranscript(whisp.videoUrl, whisp.videoPlatform).catch(() => null);
   const note = whisp.anonymousNote?.trim();
   const title = whisp.videoTitle?.trim();
   if (!transcript && !note && !title) return;

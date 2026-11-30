@@ -16,7 +16,7 @@ import { requireAuth } from "../lib/auth";
 import { ensureUser } from "../lib/ensureUser";
 import { getPublicAppUrl } from "../lib/publicUrl";
 import { deliverWhisperLink, findVerifiedRecipient, findVerifiedRecipientByEmail } from "../lib/deliver";
-import { categorizeWhispsAsync } from "../lib/categorizeWhisp";
+import { categorizeWhispsAsync, sharedTranscript } from "../lib/categorizeWhisp";
 import { moderateWhispAsync } from "../lib/moderation";
 import { needsDemographics } from "../lib/demographics";
 import { groupHookLine } from "../lib/copy";
@@ -626,21 +626,27 @@ router.post("/:id/send", requireAuth, createWhispLimiter, async (req, res): Prom
     }
   }
 
-  void categorizeWhispsAsync(whispIds, { videoUrl: effectiveVideoUrl, videoTitle: effectiveVideoTitle, videoPlatform: effectiveVideoPlatform });
+  // One transcript fetch shared by categorization and moderation below.
+  const transcript = sharedTranscript(effectiveVideoUrl, effectiveVideoPlatform);
+  void categorizeWhispsAsync(whispIds, { videoUrl: effectiveVideoUrl, videoTitle: effectiveVideoTitle, videoPlatform: effectiveVideoPlatform, transcript });
 
   // Every member's whisp in this send carries the same video/note, so one
   // classification covers the whole batch — flagging it against each
   // member's own whisp id would multiply the same content into N flags for
   // this sender and unfairly inflate their warning count for a single send.
-  if (whispIds[0]) {
-    void moderateWhispAsync({
-      id: whispIds[0],
-      senderId: user.id,
-      videoUrl: effectiveVideoUrl,
-      videoTitle: effectiveVideoTitle,
-      videoPlatform: effectiveVideoPlatform,
-      anonymousNote: data.anonymousNote ?? null,
-    });
+  const firstWhispId = whispIds[0];
+  if (firstWhispId) {
+    void transcript.then((videoTranscript) =>
+      moderateWhispAsync({
+        id: firstWhispId,
+        senderId: user.id,
+        videoUrl: effectiveVideoUrl,
+        videoTitle: effectiveVideoTitle,
+        videoPlatform: effectiveVideoPlatform,
+        videoTranscript,
+        anonymousNote: data.anonymousNote ?? null,
+      }),
+    );
   }
 
   res.status(201).json({
