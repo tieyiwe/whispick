@@ -81,8 +81,8 @@ export function useAppBadgeEnabled(): [boolean, (enabled: boolean) => void] {
  * subset of the bell count, not additional to it).
  *
  * Intentionally takes a plain number rather than fetching its own data: the
- * caller (AppLayout) already polls both source queries on a 60s interval,
- * and this piggybacks on that instead of opening a third independent poll.
+ * caller (AppLayout) already polls the combined badges query (lib/badges.ts),
+ * and this piggybacks on that instead of opening an independent poll.
  *
  * Every call is guarded by isAppBadgeSupported() and wrapped in try/catch —
  * unsupported browsers no-op silently (no console errors), and the Badge API

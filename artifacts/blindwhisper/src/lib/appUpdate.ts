@@ -53,7 +53,14 @@ export function watchForUpdates(registration: ServiceWorkerRegistration): void {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") checkNow();
   });
-  setInterval(checkNow, UPDATE_CHECK_INTERVAL_MS);
+  // Skipped while hidden: the becoming-visible check above already covers a
+  // backgrounded tab the moment it's looked at again, so polling sw.js from
+  // a tab nobody's looking at only spends requests (this one hits the
+  // static site, not the API, but the same "nothing runs while hidden"
+  // rule as every other client timer applies).
+  setInterval(() => {
+    if (document.visibilityState === "visible") checkNow();
+  }, UPDATE_CHECK_INTERVAL_MS);
 
   // The "seamless" part: never reload out from under someone actively using
   // the app — that would be worse than the stale version it's fixing.

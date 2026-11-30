@@ -429,12 +429,14 @@ export function DebateTopicDetail() {
   // own follows and has nothing to say for an anonymous visitor. Only
   // handles the viewer follows come back at all (see
   // FollowedOnlineStatusResponse's schema comment), so no extra filtering
-  // is needed before using onlineMap below.
+  // is needed before using onlineMap below. Every 2 minutes (was 60s),
+  // visible tab only — presence is a 5-minute window server-side anyway
+  // (lib/presence.ts), so polling faster can't make a dot fresher.
   const { data: onlineStatus } = useGetFollowedOnlineStatus({
     query: {
       queryKey: getGetFollowedOnlineStatusQueryKey(),
       enabled: !!isSignedIn,
-      refetchInterval: 60_000,
+      refetchInterval: 120_000,
       refetchIntervalInBackground: false,
     },
   });

@@ -4,15 +4,8 @@ import { useTranslation } from "react-i18next";
 import { LogoLockup } from "@/components/ui/logo";
 import { APP_VERSION, APP_VERSION_NAME } from "@/lib/appVersion";
 import { useUser, useClerk } from "@clerk/react";
-import {
-  useGetUserProfile,
-  useGetMyUnreadNotificationCount,
-  useGetWhisperBoxUnreadCount,
-  useGetReceivedWhispUnreadCount,
-  getGetMyUnreadNotificationCountQueryKey,
-  getGetWhisperBoxUnreadCountQueryKey,
-  getGetReceivedWhispUnreadCountQueryKey,
-} from "@workspace/api-client-react";
+import { useGetUserProfile } from "@workspace/api-client-react";
+import { useBadges } from "@/lib/badges";
 import { isSupportedLanguage } from "@/lib/languages";
 import { useAppBadge } from "@/lib/useAppBadge";
 import { clearAnonymousDeviceState } from "@/lib/deviceState";
@@ -275,47 +268,21 @@ export function AppLayout({ children }: { children: ReactNode }) {
     }
   }, [profile?.preferredLanguage, i18n]);
 
-  // Drives the Replies badge. Polled (no websockets anywhere in this app —
-  // see NotificationBell's note) on the same 60s cadence as the bell, so a
-  // reply that lands while the sender is using the app surfaces on its own
-  // rather than only on a manual reload. Counts unread REPLY notifications
-  // specifically, not every unread notification.
-  const { data: unread } = useGetMyUnreadNotificationCount({
-    query: {
-      queryKey: getGetMyUnreadNotificationCountQueryKey(),
-      refetchInterval: 60_000,
-      refetchIntervalInBackground: false,
-    },
-  });
-  const unreadReplyCount = unread?.unreadReplyCount ?? 0;
-  const notificationUnreadCount = unread?.unreadCount ?? 0;
-
-  // Same polling treatment as the Replies badge above, driving the Whisper
-  // Box nav entry's own badge — see routes/whisperBox.ts's GET
-  // /whisper-box/unread-count.
-  const { data: whisperBoxUnread } = useGetWhisperBoxUnreadCount({
-    query: {
-      queryKey: getGetWhisperBoxUnreadCountQueryKey(),
-      refetchInterval: 60_000,
-      refetchIntervalInBackground: false,
-    },
-  });
-  const whisperBoxUnreadCount = whisperBoxUnread?.unreadCount ?? 0;
-
-  // Same polling treatment again, driving the "My Whisps" nav entry's own
-  // badge — count of received whisps this user hasn't opened yet (see
-  // routes/whisps.ts's GET /whisps/received-unread-count). Deliberately
-  // openedAt-based rather than tied to the separate notification-read
-  // state, so the badge clears exactly when the recipient actually opens
-  // the whisp itself.
-  const { data: receivedWhispUnread } = useGetReceivedWhispUnreadCount({
-    query: {
-      queryKey: getGetReceivedWhispUnreadCountQueryKey(),
-      refetchInterval: 60_000,
-      refetchIntervalInBackground: false,
-    },
-  });
-  const receivedWhispUnreadCount = receivedWhispUnread?.unreadCount ?? 0;
+  // Every nav badge here comes from ONE combined poll (lib/badges.ts's
+  // useBadges → GET /user/badges, every 2 minutes while the tab is visible,
+  // plus on return to the tab) rather than one poll per badge — see that
+  // file for why. What each number means:
+  // - unreadReplyCount drives the Replies badge: unread REPLY notifications
+  //   specifically, not every unread notification.
+  // - whisperBoxUnreadCount drives the Whisper Box nav entry (routes/
+  //   whisperBox.ts's countWhisperBoxUnread).
+  // - receivedWhispUnreadCount drives the "My Whisps" nav entry — received
+  //   whisps this user hasn't opened yet (routes/whisps.ts's
+  //   countReceivedWhispUnread). Deliberately openedAt-based rather than
+  //   tied to the separate notification-read state, so the badge clears
+  //   exactly when the recipient actually opens the whisp itself.
+  // NotificationBell reads the same cached query (no second request).
+  const { notificationUnreadCount, unreadReplyCount, whisperBoxUnreadCount, receivedWhispUnreadCount } = useBadges();
 
   // Home-screen presence (Badge API): reflects total actionable unread —
   // bell notifications + Whisper Box inbox. Deliberately NOT
@@ -327,7 +294,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
   // unreadReplyCount, which is already a subset of notificationUnreadCount
   // rather than an addition — receivedWhispUnreadCount isn't a subset, but
   // it overlaps enough with it that summing both isn't safe either.
-  // Piggybacks on the polled queries above instead of opening its own poll;
+  // Piggybacks on the badges query above instead of opening its own poll;
   // a no-op everywhere the Badge API doesn't exist. Lives here (not a page)
   // so it's active for the whole authenticated session.
   useAppBadge(notificationUnreadCount + whisperBoxUnreadCount);

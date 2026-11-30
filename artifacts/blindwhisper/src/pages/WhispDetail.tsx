@@ -17,9 +17,9 @@ import {
   useGetMyNotifications,
   useMarkNotificationRead,
   getGetMyNotificationsQueryKey,
-  getGetMyUnreadNotificationCountQueryKey,
   type CircleComment,
 } from "@workspace/api-client-react";
+import { invalidateBadges } from "@/lib/badges";
 import { useQueryClient } from "@tanstack/react-query";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { Button } from "@/components/ui/button";
@@ -83,16 +83,17 @@ export function WhispDetail() {
   const postComment = usePostCircleComment();
 
   // Polled so a reply arriving while this page is open shows up on its own.
-  // 15s is a deliberate middle ground: the sender's notification is already
-  // delayed by minutes (see replyNotificationScheduler), so sub-second
-  // latency buys nothing, while a slower poll would leave someone staring at
-  // a thread that looks stalled. Pauses when the tab is hidden rather than
-  // polling a page nobody's looking at.
+  // 30s is a deliberate middle ground: the sender's notification is already
+  // delayed by minutes (see replyNotificationScheduler), so a fast poll buys
+  // nothing, while a much slower one would leave someone staring at a
+  // thread that looks stalled. It was 15s; halving it halves the billed
+  // requests (and database wake-ups) from a detail page left open. Pauses
+  // when the tab is hidden rather than polling a page nobody's looking at.
   const { data, isLoading } = useGetWhisp(id!, {
     query: {
       enabled: !!id,
       queryKey: getGetWhispQueryKey(id!),
-      refetchInterval: 15_000,
+      refetchInterval: 30_000,
       refetchIntervalInBackground: false,
     },
   });
@@ -103,10 +104,13 @@ export function WhispDetail() {
   // reply email straight to /whisps/:id (or tapped the card in Replies after
   // a new reply landed) read the reply in the thread while the Replies tab
   // and the bell kept counting it, until they separately opened the bell.
-  // Same pattern as TextWhispDetail.tsx, on the thread's own 15s cadence so
-  // one that arrives while the page is open clears as it appears.
+  // Same pattern as TextWhispDetail.tsx. The read on mount is what matters
+  // (it clears everything already waiting); the poll only catches one that
+  // lands while the page stays open, and since reply notifications are
+  // themselves deferred by minutes (replyNotificationScheduler), 60s is
+  // plenty — no need to match the thread's own 30s cadence.
   const { data: notifications } = useGetMyNotifications({
-    query: { queryKey: getGetMyNotificationsQueryKey(), refetchInterval: 15_000, refetchIntervalInBackground: false },
+    query: { queryKey: getGetMyNotificationsQueryKey(), refetchInterval: 60_000, refetchIntervalInBackground: false },
   });
   const markNotificationRead = useMarkNotificationRead();
   const markNotificationReadAsync = markNotificationRead.mutateAsync;
@@ -121,7 +125,7 @@ export function WhispDetail() {
     toMark.forEach((n) => markedNotificationIdsRef.current.add(n.id));
     void Promise.allSettled(toMark.map((n) => markNotificationReadAsync({ id: n.id }))).then(() => {
       queryClient.invalidateQueries({ queryKey: getGetMyNotificationsQueryKey() });
-      queryClient.invalidateQueries({ queryKey: getGetMyUnreadNotificationCountQueryKey() });
+      invalidateBadges(queryClient);
     });
   }, [id, data, notifications, markNotificationReadAsync, queryClient]);
 

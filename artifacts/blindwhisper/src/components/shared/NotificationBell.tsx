@@ -3,13 +3,12 @@ import { Link } from "wouter";
 import { useTranslation } from "react-i18next";
 import {
   useGetMyNotifications,
-  useGetMyUnreadNotificationCount,
   useMarkNotificationRead,
   useMarkAllNotificationsRead,
   getGetMyNotificationsQueryKey,
-  getGetMyUnreadNotificationCountQueryKey,
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useBadges, invalidateBadges, patchBadges } from "@/lib/badges";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { Bell, BellOff } from "lucide-react";
@@ -18,9 +17,9 @@ import { isSafeAppPath } from "@/lib/safeHref";
 
 // The persistent, in-app counterpart to push notifications (see
 // lib/push.ts server-side) — a bell with an unread badge, shown in both the
-// desktop sidebar and mobile header of AppLayout. Polls on an interval
-// rather than websockets, matching the rest of this app's "no realtime
-// infra" posture.
+// desktop sidebar and mobile header of AppLayout. The badge is polled (the
+// shared badges query, lib/badges.ts) rather than pushed over websockets,
+// matching the rest of this app's "no realtime infra" posture.
 // Relative, not toLocaleString(): "7:30:14 AM" with seconds is noise in a
 // feed, and "2h ago" answers the only question a glance is asking. Under a
 // minute reads as "just now" rather than "12 seconds ago".
@@ -45,32 +44,37 @@ export function NotificationBell({
   const [open, setOpen] = useState(false);
   const queryClient = useQueryClient();
 
+  // The full list (up to 50 rows) is only fetched while the popover is
+  // OPEN — it used to poll every 60s even closed, in every signed-in tab,
+  // just to render rows nobody was looking at. Opening the bell fetches it
+  // fresh (staleTime 0 + refetchOnMount via `enabled` flipping true), and it
+  // refreshes every 60s only while it stays open. Rows aren't needed for the
+  // badge, which comes from the badges query below.
   const { data } = useGetMyNotifications({
-    query: { queryKey: getGetMyNotificationsQueryKey(), refetchInterval: 60_000 },
-  });
-  // The dot comes from the dedicated count endpoint, NOT from the list's own
-  // unreadCount. That one is computed by filtering the rows it returns, and
-  // that query is capped at 50 — so a user whose 50 newest notifications were
-  // all read got a count of zero while older unread ones sat there, and the
-  // bell showed nothing. This endpoint counts across every row.
-  const { data: unread } = useGetMyUnreadNotificationCount({
     query: {
-      queryKey: getGetMyUnreadNotificationCountQueryKey(),
-      refetchInterval: 60_000,
+      queryKey: getGetMyNotificationsQueryKey(),
+      enabled: open,
+      staleTime: 0,
+      refetchInterval: open ? 60_000 : false,
       refetchIntervalInBackground: false,
     },
   });
+  // The count comes from the shared badges query (same cache entry AppLayout
+  // reads — no extra request), NOT from the list's own unreadCount. That one
+  // is computed by filtering the rows it returns, and that query is capped
+  // at 50 — so a user whose 50 newest notifications were all read got a
+  // count of zero while older unread ones sat there, and the bell showed
+  // nothing. The badges count spans every row.
+  const { notificationUnreadCount: unreadCount } = useBadges();
   const markRead = useMarkNotificationRead();
   const markAllRead = useMarkAllNotificationsRead();
-
-  const unreadCount = unread?.unreadCount ?? 0;
 
   function invalidate() {
     queryClient.invalidateQueries({ queryKey: getGetMyNotificationsQueryKey() });
     // Without this the dot survived its own dismissal — marking everything
     // read refreshed the list but left the separately-cached count stale
-    // until the next poll, up to a minute of a red dot over an empty bell.
-    queryClient.invalidateQueries({ queryKey: getGetMyUnreadNotificationCountQueryKey() });
+    // until the next poll, up to two minutes of a red dot over an empty bell.
+    invalidateBadges(queryClient);
   }
 
   function handleOpenChange(next: boolean) {
@@ -90,21 +94,17 @@ export function NotificationBell({
   // before invalidate() could ever fire, so the row stayed bold and the red
   // dot never dropped. Updating the cache up front makes the read state (and
   // the count) survive the navigation no matter how the request/unmount race
-  // resolves; the mutation still persists it server-side, and the 60s poll
-  // reconciles anything the optimistic guess got slightly off.
+  // resolves; the mutation still persists it server-side, and invalidate()
+  // (or failing that, the next badges poll) reconciles anything the optimistic guess got slightly off.
   function markOneReadInCache(id: string, kind?: string | null) {
     queryClient.setQueryData(getGetMyNotificationsQueryKey(), (old: any) =>
       old ? { ...old, items: old.items.map((i: any) => (i.id === id ? { ...i, read: true } : i)) } : old,
     );
-    queryClient.setQueryData(getGetMyUnreadNotificationCountQueryKey(), (old: any) =>
-      old
-        ? {
-            ...old,
-            unreadCount: Math.max(0, (old.unreadCount ?? 0) - 1),
-            unreadReplyCount: kind === "reply" ? Math.max(0, (old.unreadReplyCount ?? 0) - 1) : old.unreadReplyCount,
-          }
-        : old,
-    );
+    patchBadges(queryClient, (old) => ({
+      ...old,
+      notificationUnreadCount: Math.max(0, old.notificationUnreadCount - 1),
+      unreadReplyCount: kind === "reply" ? Math.max(0, old.unreadReplyCount - 1) : old.unreadReplyCount,
+    }));
   }
 
   function handleMarkAllRead() {
@@ -113,9 +113,7 @@ export function NotificationBell({
     queryClient.setQueryData(getGetMyNotificationsQueryKey(), (old: any) =>
       old ? { ...old, items: old.items.map((i: any) => ({ ...i, read: true })) } : old,
     );
-    queryClient.setQueryData(getGetMyUnreadNotificationCountQueryKey(), (old: any) =>
-      old ? { ...old, unreadCount: 0, unreadReplyCount: 0 } : old,
-    );
+    patchBadges(queryClient, (old) => ({ ...old, notificationUnreadCount: 0, unreadReplyCount: 0 }));
     markAllRead.mutate(undefined, { onSuccess: invalidate });
   }
 

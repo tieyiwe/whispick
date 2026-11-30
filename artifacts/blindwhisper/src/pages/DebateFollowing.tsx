@@ -39,11 +39,14 @@ export function DebateFollowing() {
   // Every author on this feed is, by definition, someone the viewer follows
   // — exactly the relationship GET /follows/online-status is scoped to (see
   // docs/security-auth.md's "Online presence" section). Polled like
-  // NotificationBell's own freshness checks rather than pushed.
+  // the nav badges' own freshness checks rather than pushed — every 2
+  // minutes, visible tab only. Presence is itself a 5-minute window
+  // server-side (lib/presence.ts's ONLINE_WINDOW_MS), so a faster poll (it
+  // was 60s) couldn't make a dot meaningfully fresher, only cost requests.
   const { data: onlineStatus } = useGetFollowedOnlineStatus({
     query: {
       queryKey: getGetFollowedOnlineStatusQueryKey(),
-      refetchInterval: 60_000,
+      refetchInterval: 120_000,
       refetchIntervalInBackground: false,
     },
   });

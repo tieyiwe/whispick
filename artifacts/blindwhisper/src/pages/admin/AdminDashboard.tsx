@@ -25,17 +25,22 @@ export function AdminDashboard() {
   const { data: opportunities, isLoading: opportunitiesLoading } = useAdminGetOpportunities();
   const { data: funnelStats } = useAdminGetFunnelStats();
 
-  // Live "right now" counts, polled on a fast cadence so the Overview shows
-  // real-time presence at a glance without opening the full Analytics page.
+  // Live "right now" counts, polled every 30s so the Overview shows
+  // presence at a glance without opening the full Analytics page.
   // visitorsOnline counts every open tab (signed-in OR anonymous, see
   // visitor_sessions); usersOnline counts signed-in accounts active in the
-  // last few minutes (users.lastSeenAt). Both refetch in the background so
-  // the number keeps ticking even while this tab isn't focused.
+  // last few minutes (users.lastSeenAt). Neither number can move faster
+  // than its source anyway — visitors ping every 2 minutes, a 3-minute
+  // window decides who's "online" — so the old 5s poll (which also kept
+  // running in a backgrounded tab) bought no freshness, just a billed
+  // request every 5s that kept the API and database awake for as long as
+  // an admin left this tab open anywhere. Visible-tab only now; returning
+  // to the tab refetches (refetchOnWindowFocus) if the last read is stale.
   const { data: visitorsOnline } = useAdminGetVisitorsOnline({
-    query: { queryKey: getAdminGetVisitorsOnlineQueryKey(), refetchInterval: 5_000, refetchIntervalInBackground: true },
+    query: { queryKey: getAdminGetVisitorsOnlineQueryKey(), refetchInterval: 30_000, refetchIntervalInBackground: false },
   });
   const { data: usersOnline } = useAdminGetUsersOnlineNow({
-    query: { queryKey: getAdminGetUsersOnlineNowQueryKey(), refetchInterval: 5_000, refetchIntervalInBackground: true },
+    query: { queryKey: getAdminGetUsersOnlineNowQueryKey(), refetchInterval: 30_000, refetchIntervalInBackground: false },
   });
 
   const statCards = [
@@ -54,7 +59,7 @@ export function AdminDashboard() {
           <p className="text-muted-foreground mt-1">App-wide health, growth, and smart analytics.</p>
         </div>
 
-        {/* Live "right now" strip — refreshes every few seconds. Mirrors the
+        {/* Live "right now" strip — refreshes every 30s. Mirrors the
             fuller live roster on the Analytics page, surfaced on the Overview
             so real-time presence is the first thing visible. */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

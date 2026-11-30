@@ -5,11 +5,11 @@ import { AppLayout } from "@/components/layout/AppLayout";
 import {
   useListWhisps,
   getListWhispsQueryKey,
-  getGetReceivedWhispUnreadCountQueryKey,
   usePinWhisp,
   useArchiveWhisp,
   useDeleteWhisp,
 } from "@workspace/api-client-react";
+import { invalidateBadges, useBadges } from "@/lib/badges";
 import { useQueryClient } from "@tanstack/react-query";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Card } from "@/components/ui/card";
@@ -98,11 +98,11 @@ export function WhispsList() {
   // (the bare prefix key matches each box/status combination) plus the
   // AppLayout nav badge's own count — archiving an unread received whisp
   // takes it out of that count, and the nav badge used to keep showing it
-  // until its next 60s poll. Simplest way to keep every tab and badge honest
+  // until its next poll. Simplest way to keep every tab and badge honest
   // without hand-tracking which specific queries a given toggle could affect.
   function invalidateAllBoxes() {
     queryClient.invalidateQueries({ queryKey: getListWhispsQueryKey() });
-    queryClient.invalidateQueries({ queryKey: getGetReceivedWhispUnreadCountQueryKey() });
+    invalidateBadges(queryClient);
   }
 
   const pinWhisp = usePinWhisp();
@@ -154,8 +154,8 @@ export function WhispsList() {
     );
   }
 
-  // Polled, not just fetched once — same 60s cadence and background-pause
-  // behavior as NotificationBell.tsx, so a whisp someone else sends while
+  // Polled, not just fetched once — same 2-minute cadence and background-pause
+  // behavior as the nav badges (lib/badges.ts), so a whisp someone else sends while
   // this Whisperer is sitting on the page (any tab) shows up on its own,
   // the same way the notification bell already does, instead of needing a
   // manual refresh to notice it.
@@ -170,23 +170,24 @@ export function WhispsList() {
     ...(box !== "sent" ? { box } : {}),
     ...(effectiveStatusFilter !== "all" ? { status: effectiveStatusFilter } : {}),
   };
+  // 2 minutes, visible tab only — matches the badges poll (lib/badges.ts),
+  // which is what actually tells the user something new arrived; the list
+  // just needs to catch up about as often. Was 60s.
   const { data: whisps, isLoading } = useListWhisps(listParams, {
-    query: { queryKey: getListWhispsQueryKey(listParams), refetchInterval: 60_000, refetchIntervalInBackground: false },
+    query: { queryKey: getListWhispsQueryKey(listParams), refetchInterval: 120_000, refetchIntervalInBackground: false },
   });
 
-  // A lightweight always-on fetch (separate from the tab's own query above,
-  // but sharing its cache entry once the Received tab is actually opened —
-  // same params, same query key) purely to badge the tab itself with how
-  // many arrived unopened, so a Whisperer notices new ones without having to
-  // switch tabs first. Counts the server's own `unread` flag rather than
-  // `!openedAt`: that's the exact rule /received-unread-count (the nav
-  // badge) uses, so the two badges can't disagree — `!openedAt` alone also
-  // counted an expired whisp, which can never be opened and so never cleared.
-  const receivedBadgeParams = { box: "received" as const };
-  const { data: receivedForBadge } = useListWhisps(receivedBadgeParams, {
-    query: { queryKey: getListWhispsQueryKey(receivedBadgeParams), refetchInterval: 60_000, refetchIntervalInBackground: false },
-  });
-  const newReceivedCount = receivedForBadge?.filter((w) => w.unread).length ?? 0;
+  // Badges the Received tab itself with how many arrived unopened, so a
+  // Whisperer notices new ones without having to switch tabs first. Read
+  // from the shared badges query (lib/badges.ts — the same cache entry the
+  // nav badge uses, no request of its own) rather than the second full
+  // Received-list poll this used to run every 60s just to count rows.
+  // receivedWhispUnreadCount is the server's own `unread` rule over the same
+  // receivedBy() + not-archived set the Received list shows (routes/
+  // whisps.ts's countReceivedWhispUnread), so the tab badge and the nav
+  // badge can't disagree — and an expired whisp, which can never be opened,
+  // isn't counted.
+  const { receivedWhispUnreadCount: newReceivedCount } = useBadges();
 
   function handleWhispAgain(e: React.MouseEvent, whisp: ForwardVideo & { videoPlatform?: string | null }) {
     e.preventDefault();

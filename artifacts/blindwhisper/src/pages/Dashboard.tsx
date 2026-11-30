@@ -1,6 +1,7 @@
 import { useEffect, useState, lazy, Suspense } from "react";
 import { useTranslation } from "react-i18next";
-import { useGetWhispStats, useListSuggestions, getListSuggestionsQueryKey, useGetUserProfile, useGetUserRecap, getGetUserRecapQueryKey, useGetWhisperBoxUnreadCount } from "@workspace/api-client-react";
+import { useGetWhispStats, useListSuggestions, getListSuggestionsQueryKey, useGetUserProfile, useGetUserRecap, getGetUserRecapQueryKey } from "@workspace/api-client-react";
+import { useBadges } from "@/lib/badges";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { Card } from "@/components/ui/card";
 import { Send, Eye, PlayCircle, MessageSquareHeart, Ghost, Sparkles, Repeat, Heart, PartyPopper, Mailbox, ChevronRight } from "lucide-react";
@@ -98,8 +99,9 @@ export function Dashboard() {
     query: { refetchOnMount: "always", queryKey: getGetUserRecapQueryKey() },
   });
   const whisperBoxEnabled = recap ? recap.whisperBoxMessagesReceived !== null : false;
-  const { data: whisperBoxUnread } = useGetWhisperBoxUnreadCount();
-  const whisperBoxUnreadCount = whisperBoxUnread?.unreadCount ?? 0;
+  // Same shared badges query AppLayout already polls (lib/badges.ts) — a
+  // cache hit, not a request of its own.
+  const { whisperBoxUnreadCount } = useBadges();
   const [, setLocation] = useLocation();
 
   function relativeTime(value: string): string {

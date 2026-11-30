@@ -295,19 +295,22 @@ function LiveActivitySection() {
   );
 }
 
-// Signed-in + anonymous, updated by the second — distinct from
-// LiveActivitySection above, which only ever covers accounts (usersTable.
-// lastSeenAt has nothing to say about a visitor who's never signed in). The
-// headcount tile polls at 1s (a single indexed COUNT, cheap enough for
-// that cadence — see routes/adminVisitors.ts's own comment on why the
-// breakdowns below don't get the same treatment); everything else polls
-// slower since it's a heavier read.
+// Signed-in + anonymous — distinct from LiveActivitySection above, which
+// only ever covers accounts (usersTable.lastSeenAt has nothing to say about
+// a visitor who's never signed in). The headcount tile polls every 15s and
+// the heavier roster/breakdowns every 30s (see routes/adminVisitors.ts's
+// own comment). Both used to be far faster (1s / 8s), but each visitor's own
+// row only refreshes every 2 minutes (components/shared/VisitorPing.tsx),
+// so polling the read side by the second showed the same number over and
+// over while costing a billed request — and a database wake-up — per
+// second. Visible-tab only (React Query's refetchIntervalInBackground
+// defaults to false); staleTime 0 so coming back to the tab refreshes.
 function LiveVisitorsSection() {
   const { data: online, isLoading: onlineLoading, isError: onlineError } = useAdminGetVisitorsOnline({
-    query: { queryKey: getAdminGetVisitorsOnlineQueryKey(), staleTime: 0, refetchInterval: 1_000, refetchOnWindowFocus: true },
+    query: { queryKey: getAdminGetVisitorsOnlineQueryKey(), staleTime: 0, refetchInterval: 15_000, refetchOnWindowFocus: true },
   });
   const { data: visitors, isLoading: visitorsLoading } = useAdminGetVisitors({
-    query: { queryKey: getAdminGetVisitorsQueryKey(), staleTime: 0, refetchInterval: 8_000, refetchOnWindowFocus: true },
+    query: { queryKey: getAdminGetVisitorsQueryKey(), staleTime: 0, refetchInterval: 30_000, refetchOnWindowFocus: true },
   });
 
   const byCountry = (visitors?.byCountry ?? []).slice(0, 8);

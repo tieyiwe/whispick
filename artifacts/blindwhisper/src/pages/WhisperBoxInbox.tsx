@@ -9,11 +9,11 @@ import {
   useGetUserRecap,
   useGetUserProfile,
   getListWhisperBoxMessagesQueryKey,
-  getGetWhisperBoxUnreadCountQueryKey,
   getGetUserRecapQueryKey,
   getGetUserProfileQueryKey,
   type WhisperBoxMessage,
 } from "@workspace/api-client-react";
+import { invalidateBadges } from "@/lib/badges";
 import { useQueryClient } from "@tanstack/react-query";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { Card } from "@/components/ui/card";
@@ -129,7 +129,7 @@ export function WhisperBoxInbox() {
 
   function invalidateAfterChange() {
     queryClient.invalidateQueries({ queryKey: getListWhisperBoxMessagesQueryKey() });
-    queryClient.invalidateQueries({ queryKey: getGetWhisperBoxUnreadCountQueryKey() });
+    invalidateBadges(queryClient);
     // Deleting a message is a hard delete (see routes/whisperBox.ts), so it
     // also moves recap's whisperBoxMessagesReceived count — invalidate it
     // too so RecapPage/Dashboard/Settings don't sit on a stale, one-too-high

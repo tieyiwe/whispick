@@ -15,8 +15,8 @@ import {
   getGetTextWhispQueryKey,
   getListTextWhispsQueryKey,
   getGetMyNotificationsQueryKey,
-  getGetMyUnreadNotificationCountQueryKey,
 } from "@workspace/api-client-react";
+import { invalidateBadges } from "@/lib/badges";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -37,16 +37,26 @@ import { ReplyThread, ThreadComposer, type ThreadReply } from "@/components/shar
 import { TimelineTrack, type TimelineStepData } from "@/components/shared/DeliveryTimelineTrack";
 import { RevealCountdownDialog } from "@/components/shared/RevealCountdownDialog";
 import { useToast } from "@/hooks/use-toast";
+import { useRecentInteraction } from "@/lib/useRecentInteraction";
 import { ArrowLeft, Eye, Loader2, MessageSquare, Trash2, Check, X, ChevronDown, CalendarClock, Sparkles } from "lucide-react";
 import confetti from "canvas-confetti";
 
 // A reply that arrives while the page is open should feel instant, the way
 // WhatsApp does, not like a page you have to leave and re-enter — and the
 // same poll is what carries the other party's typing ping (see
-// otherPartyTyping below). 4s, faster than WhispDetail's 15s: a video Whisp
-// thread is occasional back-and-forth where sub-15s latency buys nothing,
-// but a typing indicator that lags 15s behind reality just looks broken.
-const LIVE_POLL_MS = 4_000;
+// otherPartyTyping below). Two speeds: LIVE_POLL_ACTIVE_MS while the viewer
+// (or the other party — a new reply counts) has done something in the last
+// LIVE_IDLE_AFTER_MS, backing off to LIVE_POLL_IDLE_MS once the chat goes
+// quiet. It used to be a flat 4s for as long as the page stayed open, which
+// for a thread left open on a desk meant 15 billed requests a minute (plus
+// the notifications poll below doing the same) keeping the API and the
+// metered database awake for nobody. 5s still reads as live while people
+// are actually chatting; the first interaction after going idle snaps back
+// to the fast rate immediately (React Query re-arms the interval when it
+// changes). Both stop entirely while the tab is hidden.
+const LIVE_POLL_ACTIVE_MS = 5_000;
+const LIVE_POLL_IDLE_MS = 20_000;
+const LIVE_IDLE_AFTER_MS = 2 * 60_000;
 // Debounces the "I'm typing…" ping (POST /:id/typing) to roughly once per
 // this many ms of active typing, rather than one per keystroke — the ping's
 // own TYPING_TTL_MS server-side (routes/textWhisps.ts) is 8s, so pinging
@@ -76,13 +86,24 @@ export function TextWhispDetail() {
   const discoverButtonRef = useRef<HTMLButtonElement>(null);
 
   const { data: profile } = useGetUserProfile();
-  // Polled while this page is open — see LIVE_POLL_MS above — so a reply (or
+  const { isActive: chatActive, markActive: markChatActive } = useRecentInteraction(LIVE_IDLE_AFTER_MS);
+  const livePollMs = chatActive ? LIVE_POLL_ACTIVE_MS : LIVE_POLL_IDLE_MS;
+  // Polled while this page is open — see LIVE_POLL_ACTIVE_MS above — so a reply (or
   // the other party's typing ping) that arrives while the sender/recipient
   // is already reading the thread shows up on its own, the way a live chat
   // does, instead of only appearing after a manual reload.
   const { data, isLoading } = useGetTextWhisp(id!, {
-    query: { enabled: !!id, queryKey: getGetTextWhispQueryKey(id!), refetchInterval: LIVE_POLL_MS, refetchIntervalInBackground: false },
+    query: { enabled: !!id, queryKey: getGetTextWhispQueryKey(id!), refetchInterval: livePollMs, refetchIntervalInBackground: false },
   });
+  // A new reply landing (from either side) is activity in its own right:
+  // the other party answering means the conversation is live again even if
+  // this viewer hasn't touched the page, so snap back to the fast rate.
+  const replyCount = data?.replies.length ?? 0;
+  const lastReplyCountRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (lastReplyCountRef.current !== null && replyCount > lastReplyCountRef.current) markChatActive();
+    lastReplyCountRef.current = replyCount;
+  }, [replyCount, markChatActive]);
 
   const createReply = useCreateTextWhispReply();
   const pingTyping = usePingTextWhispTyping();
@@ -90,13 +111,23 @@ export function TextWhispDetail() {
   const respondReveal = useRespondTextWhispReveal();
   const deleteTextWhisp = useDeleteTextWhisp();
 
-  // Same live cadence as the thread itself, so a reply notification for
-  // THIS thread that lands while the viewer is already looking at it gets
-  // cleared (see the effect below) about as fast as the reply itself
-  // appears — not just whenever the notification bell's own 60s poll
-  // happens to catch up.
+  // Only exists so a reply notification for THIS thread that lands while
+  // the viewer is already looking at it gets cleared (see the effect below)
+  // rather than lighting up the bell/Replies badge for something they've
+  // already read live. Polled one notch slower than the thread itself (the
+  // thread's idle rate while the chat is active, 60s once it's quiet) — it
+  // used to share the thread's flat 4s, doubling the page's request rate.
+  // Can't simply piggyback on the thread poll: a recipient's reply to the
+  // sender is announced through a randomized, deferred notification
+  // (routes/textWhisps.ts → scheduleDeferredNotification, minutes later, to
+  // keep the buzz from identifying who replied), so it shows up on its own
+  // schedule rather than alongside the reply it's about.
   const { data: notifications } = useGetMyNotifications({
-    query: { queryKey: getGetMyNotificationsQueryKey(), refetchInterval: LIVE_POLL_MS, refetchIntervalInBackground: false },
+    query: {
+      queryKey: getGetMyNotificationsQueryKey(),
+      refetchInterval: chatActive ? LIVE_POLL_IDLE_MS : 60_000,
+      refetchIntervalInBackground: false,
+    },
   });
   const markRead = useMarkNotificationRead();
   const markReadAsync = markRead.mutateAsync;
@@ -121,7 +152,7 @@ export function TextWhispDetail() {
     // something the viewer has already read live, seconds after it arrived.
     void Promise.allSettled(toMark.map((n) => markReadAsync({ id: n.id }))).then(() => {
       queryClient.invalidateQueries({ queryKey: getGetMyNotificationsQueryKey() });
-      queryClient.invalidateQueries({ queryKey: getGetMyUnreadNotificationCountQueryKey() });
+      invalidateBadges(queryClient);
     });
   }, [id, notifications, markReadAsync, queryClient]);
 

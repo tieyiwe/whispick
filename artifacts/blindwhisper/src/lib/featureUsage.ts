@@ -10,13 +10,36 @@ import { getAuthToken } from "@workspace/api-client-react";
 // blocking anything user-facing.
 //
 // No content, no URLs, no coordinates — feature key counts only.
+//
+// Timer lifecycle: there is NO standing interval. The first click recorded
+// into an empty batch arms a single one-shot flush FLUSH_DELAY_MS later, so
+// a tab nobody is clicking in does no timer work and sends nothing — it
+// used to tick every 20s for the life of every open tab regardless. The
+// delay is a minute (was 20s) because a batch is a billed request that also
+// wakes the metered database, and these counts are only ever read in
+// aggregate; whatever is still queued when the tab is hidden or closed
+// leaves immediately via the keepalive flush below, so the longer window
+// doesn't lose anything in the normal case.
 
-const FLUSH_INTERVAL_MS = 20_000;
+const FLUSH_DELAY_MS = 60_000;
 const MAX_BATCH = 50;
 
 const pending = new Map<string, number>();
 let started = false;
-let flushTimer: ReturnType<typeof setInterval> | null = null;
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleFlush(): void {
+  if (flushTimer !== null) return;
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    void flush();
+  }, FLUSH_DELAY_MS);
+}
+
+function cancelScheduledFlush(): void {
+  if (flushTimer !== null) clearTimeout(flushTimer);
+  flushTimer = null;
+}
 
 function normalizeFeatureKey(testid: string): string | null {
   const key = testid
@@ -37,9 +60,14 @@ function record(event: Event): void {
   const key = normalizeFeatureKey(el.getAttribute("data-testid") ?? "");
   if (!key) return;
   pending.set(key, (pending.get(key) ?? 0) + 1);
+  scheduleFlush();
 }
 
 async function flush(useKeepalive = false): Promise<void> {
+  // Whatever triggered this flush (the one-shot timer or the tab hiding),
+  // the batch it sends is the whole queue, so a still-pending timer would
+  // only fire on an empty map — drop it; the next click re-arms one.
+  cancelScheduledFlush();
   if (pending.size === 0) return;
   const events = [...pending.entries()].slice(0, MAX_BATCH).map(([feature, count]) => ({ feature, count: Math.min(count, 500) }));
   pending.clear();
@@ -67,7 +95,6 @@ export function initFeatureUsage(): void {
   if (started || typeof document === "undefined") return;
   started = true;
   document.addEventListener("click", record, { capture: true, passive: true });
-  flushTimer = setInterval(() => void flush(), FLUSH_INTERVAL_MS);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") void flush(true);
   });
@@ -77,5 +104,5 @@ export function stopFeatureUsage(): void {
   if (!started) return;
   started = false;
   document.removeEventListener("click", record, { capture: true } as any);
-  if (flushTimer) clearInterval(flushTimer);
+  cancelScheduledFlush();
 }

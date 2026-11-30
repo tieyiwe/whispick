@@ -7,8 +7,8 @@ import {
   useGetMyNotifications,
   useMarkNotificationRead,
   getGetMyNotificationsQueryKey,
-  getGetMyUnreadNotificationCountQueryKey,
 } from "@workspace/api-client-react";
+import { invalidateBadges } from "@/lib/badges";
 import { useQueryClient } from "@tanstack/react-query";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { Card, CardContent } from "@/components/ui/card";
@@ -113,7 +113,7 @@ export function RepliesInbox() {
     // the rest of the badge from clearing.
     void Promise.allSettled(unreadReplies.map((n) => markReadAsync({ id: n.id }))).then(() => {
       queryClient.invalidateQueries({ queryKey: getGetMyNotificationsQueryKey() });
-      queryClient.invalidateQueries({ queryKey: getGetMyUnreadNotificationCountQueryKey() });
+      invalidateBadges(queryClient);
     });
   }, [notifications, markReadAsync, queryClient]);
 

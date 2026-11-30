@@ -19,10 +19,10 @@ import {
   useStartCircleDm,
   useArchiveWhisp,
   getGetPublicWhispQueryKey,
-  getGetReceivedWhispUnreadCountQueryKey,
   getListWhispsQueryKey,
   type CircleComment,
 } from "@workspace/api-client-react";
+import { invalidateBadges, patchBadges } from "@/lib/badges";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { formatDurationUntil } from "@/lib/relativeTime";
 import { Button } from "@/components/ui/button";
@@ -31,6 +31,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MoodTag, MOOD_CONFIG } from "@/components/shared/MoodTag";
 import { useToast } from "@/hooks/use-toast";
+import { useRecentInteraction } from "@/lib/useRecentInteraction";
 import { Send, Loader2, Video, X, Link2, HeartHandshake, Clock, BellRing, Sparkles, PlayCircle, PenLine, Lock, ChevronDown, ChevronLeft, ChevronRight, Heart, MessageCircle, ImagePlus } from "lucide-react";
 import { LogoLockup } from "@/components/ui/logo";
 import { VideoPlayer } from "@/components/shared/VideoPlayer";
@@ -165,6 +166,13 @@ function TakeawayCard({ text }: { text: string }) {
   );
 }
 
+// Conversation poll for an open whisp page (see the useGetPublicWhisp call
+// below): 30s while the viewer is around, stopping after 10 minutes without
+// any interaction — a reply thread a recipient walked away from shouldn't
+// keep a public, unauthenticated page polling forever.
+const THREAD_POLL_MS = 30_000;
+const THREAD_IDLE_AFTER_MS = 10 * 60_000;
+
 export function PublicWhispPage() {
   const { t } = useTranslation("whisp");
   const { token } = useParams<{ token: string }>();
@@ -271,6 +279,10 @@ export function PublicWhispPage() {
   const visitorId = useMemo(() => getVisitorId(), []);
   const visitorIdParams = { visitorId };
 
+  // Whether the viewer has done anything here in the last THREAD_IDLE_AFTER_MS
+  // — gates the conversation poll below. See lib/useRecentInteraction.ts.
+  const { isActive: viewerActive } = useRecentInteraction(THREAD_IDLE_AFTER_MS);
+
   const { data: whisp, isLoading, isError, error, refetch } = useGetPublicWhisp(token!, visitorIdParams, {
     query: {
       enabled: !!token,
@@ -280,10 +292,18 @@ export function PublicWhispPage() {
       //    fires, so poll fast until it lands, then stop;
       //  - a sender's follow-up should appear in the thread while the
       //    recipient still has the page open, so keep a slower poll running
-      //    for the life of the page once a conversation exists.
+      //    once a conversation exists — every THREAD_POLL_MS, and only
+      //    while the viewer is actually around. It used to run at 15s for
+      //    the life of the page, so a link left open in a tab (this page is
+      //    public — anonymous recipients included) kept a billed request
+      //    and a database wake-up going every 15s indefinitely. After
+      //    THREAD_IDLE_AFTER_MS with no interaction it stops; any
+      //    interaction or coming back to the tab resumes it (and the
+      //    global refetchOnWindowFocus refreshes stale data on return).
       refetchInterval: (query) => {
         if (justWatched && !query.state.data?.aiTakeawayStatus) return 3000;
-        return query.state.data?.replies?.length ? 15_000 : false;
+        if (!viewerActive) return false;
+        return query.state.data?.replies?.length ? THREAD_POLL_MS : false;
       },
       refetchIntervalInBackground: false,
     },
@@ -325,7 +345,7 @@ export function PublicWhispPage() {
   // below: TanStack Query drops a mutate()'s own callbacks once the calling
   // component has unmounted, and the recipient tapping Back to "My Whisps"
   // before the track round-trip lands unmounts exactly this page. That left
-  // the Received tab's cached list (60s staleTime) still showing the whisp
+  // the Received tab's cached list (its staleTime) still showing the whisp
   // as new — badge included — even though the server had already marked it
   // read. Hook-level callbacks run regardless. Refreshes the whisps list so
   // the same whisp stops showing as new inside the Received tab, and the nav
@@ -336,7 +356,7 @@ export function PublicWhispPage() {
     mutation: {
       onSuccess: (_data, variables) => {
         if (variables.data.eventType !== "opened") return;
-        queryClient.invalidateQueries({ queryKey: getGetReceivedWhispUnreadCountQueryKey() });
+        invalidateBadges(queryClient);
         queryClient.invalidateQueries({ queryKey: getListWhispsQueryKey() });
       },
     },
@@ -474,7 +494,7 @@ export function PublicWhispPage() {
     // open, so drop the "My Whisps" nav badge by one RIGHT NOW —
     // synchronously, before the track round-trip and before navigating back
     // to AppLayout — instead of waiting on the track round-trip or
-    // AppLayout's 60s poll. Only when that count actually includes this
+    // AppLayout's badges poll. Only when that count actually includes this
     // whisp: the viewer is its matched recipient (senderHandle is only ever
     // set for them), it isn't archived, and it hasn't expired (an expired one
     // isn't counted as unread at all — see routes/whisps.ts's
@@ -484,9 +504,7 @@ export function PublicWhispPage() {
     // too, so its "New" marker and the tab badge drop right away as well.
     // A no-op for an anonymous visitor, who holds no such cached data.
     if (whisp.hasOpenedBefore === false && whisp.senderHandle && !whisp.viewerArchived && !whisp.expired) {
-      queryClient.setQueryData(getGetReceivedWhispUnreadCountQueryKey(), (old: any) =>
-        old ? { ...old, unreadCount: Math.max(0, (old.unreadCount ?? 0) - 1) } : old,
-      );
+      patchBadges(queryClient, (old) => ({ ...old, receivedWhispUnreadCount: Math.max(0, old.receivedWhispUnreadCount - 1) }));
       queryClient.setQueriesData({ queryKey: getListWhispsQueryKey() }, (old: unknown) =>
         Array.isArray(old) ? old.map((w) => (w?.id === whisp.id ? { ...w, unread: false } : w)) : old,
       );
