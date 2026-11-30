@@ -78,7 +78,7 @@ describe("GET /api/follows/online-status", () => {
 
     // First sign-in for both: lastSeenAt is set synchronously on the insert
     // path (see ensureUser.ts), so the followed account is guaranteed to be
-    // within the 5-minute window without racing the fire-and-forget update
+    // within the online window without racing the fire-and-forget update
     // used on the existing-user path.
     await signIn(viewerId);
     const topic = await createTopic(followedId);
@@ -185,7 +185,7 @@ describe("GET /api/admin/users/online-now", () => {
     const before = await request(app).get("/api/admin/users/online-now").set(owner);
     expect(before.status).toBe(200);
     expect(typeof before.body.onlineCount).toBe("number");
-    expect(before.body.windowMinutes).toBe(5);
+    expect(before.body.windowMinutes).toBe(10);
 
     // A brand-new sign-in sets lastSeenAt synchronously on the insert path.
     await signIn(`clerk_online_now_${randomUUID()}`);

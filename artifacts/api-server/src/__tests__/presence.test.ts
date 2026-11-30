@@ -3,7 +3,7 @@ import { isOnline, presenceFor, ONLINE_WINDOW_MS } from "../lib/presence";
 
 // Pure logic, no DB/app needed — same pattern as htmlEntities.test.ts.
 describe("isOnline", () => {
-  it("is true for a lastSeenAt inside the 5-minute window", () => {
+  it("is true for a lastSeenAt inside the online window", () => {
     expect(isOnline(new Date(Date.now() - 1000))).toBe(true);
     expect(isOnline(new Date())).toBe(true);
   });
@@ -12,7 +12,7 @@ describe("isOnline", () => {
     expect(isOnline(new Date(Date.now() - ONLINE_WINDOW_MS))).toBe(true);
   });
 
-  it("is false just outside the 5-minute window", () => {
+  it("is false just outside the online window", () => {
     expect(isOnline(new Date(Date.now() - ONLINE_WINDOW_MS - 1000))).toBe(false);
   });
 

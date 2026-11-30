@@ -1,6 +1,7 @@
 import { getAuth } from "@clerk/express";
 import { db, usersTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
+import { stashPreloadedUser } from "./ensureUser";
 
 // Deliberately untyped (matches every route's inferred param/response shape) —
 // an explicit Request/Response annotation here forces Express to widen every
@@ -13,12 +14,16 @@ export async function requireAuth(req: any, res: any, next: any) {
     return;
   }
 
-  // Lightweight indexed lookup (not the full ensureUser insert-if-missing
-  // path, which every route already calls right after this) — just enough to
-  // enforce a ban. A user who doesn't exist yet is on their first request and
-  // obviously isn't banned.
+  // Indexed lookup (not the full ensureUser insert-if-missing path, which
+  // every route already calls right after this) to enforce a ban. A user who
+  // doesn't exist yet is on their first request and obviously isn't banned.
+  // The whole row is loaded (same single-row index lookup as selecting just
+  // `banned`) and handed to that ensureUser call, which would otherwise run
+  // the identical SELECT again a moment later — one users query per
+  // authenticated request instead of two. The ban check itself is unchanged:
+  // it still runs here, on this request's own fresh read.
   const existing = await db
-    .select({ banned: usersTable.banned })
+    .select()
     .from(usersTable)
     .where(eq(usersTable.clerkId, userId))
     .then((r) => r[0]);
@@ -27,6 +32,8 @@ export async function requireAuth(req: any, res: any, next: any) {
     res.status(403).json({ error: "Your account has been suspended" });
     return;
   }
+
+  if (existing) stashPreloadedUser(req, userId, existing);
 
   next();
 }

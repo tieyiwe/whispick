@@ -86,6 +86,55 @@ export async function fetchClerkProfile(clerkId: string): Promise<ClerkProfile> 
 const PROFILE_HEAL_RETRY_MS = 10 * 60 * 1000;
 const lastHealAttempt = new Map<string, number>();
 
+// users.lastSeenAt write throttle. This used to be an UPDATE on EVERY
+// authenticated request — and every badge/unread poll is one, so an open
+// tab rewrote its own user row (WAL, index churn, a dead tuple to vacuum)
+// several times a minute just to say "still here". Presence only needs
+// minutes-level resolution, so the stored value is refreshed once it's
+// older than this. lib/presence.ts's ONLINE_WINDOW_MS is sized against it
+// (window = this throttle + the old 5-minute window), so someone actively
+// using the app never flickers "offline" between writes.
+export const LAST_SEEN_WRITE_INTERVAL_MS = 5 * 60 * 1000;
+// In-memory too, per instance: a page load fires several authenticated
+// requests at once, and they'd all read the same stale row and all write.
+// Bounded crudely — it only ever holds recently active users, and losing it
+// just costs one extra write per user.
+const lastSeenWriteAt = new Map<string, number>();
+const LAST_SEEN_MAP_MAX = 10_000;
+
+export function shouldWriteLastSeen(userId: string, stored: Date | null, now: number = Date.now()): boolean {
+  if (stored && now - stored.getTime() < LAST_SEEN_WRITE_INTERVAL_MS) return false;
+  const lastWrite = lastSeenWriteAt.get(userId);
+  if (lastWrite !== undefined && now - lastWrite < LAST_SEEN_WRITE_INTERVAL_MS) return false;
+  if (lastSeenWriteAt.size >= LAST_SEEN_MAP_MAX) lastSeenWriteAt.clear();
+  lastSeenWriteAt.set(userId, now);
+  return true;
+}
+
+// Tests drive several "sessions" for one user inside a single process.
+export function resetLastSeenThrottleForTests(): void {
+  lastSeenWriteAt.clear();
+}
+
+// lib/auth.ts's requireAuth already loads this user's row (for the ban
+// check) moments before the route handler calls ensureUser — stashing it on
+// the request lets ensureUser skip a second identical SELECT. Consumed on
+// first use, so a handler that calls ensureUser again (after changing the
+// row itself) always gets a fresh read, and keyed by clerkId so it can only
+// ever answer for the account it was loaded for.
+const PRELOADED_USER = Symbol("preloadedUser");
+
+export function stashPreloadedUser(req: any, clerkId: string, row: User): void {
+  if (req && typeof req === "object") req[PRELOADED_USER] = { clerkId, row };
+}
+
+function takePreloadedUser(req: any, clerkId: string): User | undefined {
+  const stash = req && typeof req === "object" ? req[PRELOADED_USER] : undefined;
+  if (!stash) return undefined;
+  delete req[PRELOADED_USER];
+  return stash.clerkId === clerkId ? stash.row : undefined;
+}
+
 // A separate, much slower throttle for the admin compliance dashboard's
 // users.twoFactorEnabled mirror (see its schema comment) — unlike a
 // placeholder email, a stale 2FA flag isn't urgent, so this doesn't need the
@@ -214,18 +263,25 @@ async function maybeApplyAdminGrant(user: User, emailJustVerified: boolean): Pro
 }
 
 export async function ensureUser(clerkId: string, req: any): Promise<User> {
-  let existing = await db.select().from(usersTable).where(eq(usersTable.clerkId, clerkId)).then(r => r[0]);
-  if (existing) {
-    // Fire-and-forget so it never delays the request, but log a failure —
-    // if this silently stops working (e.g. a schema drift where the
-    // production DB is missing a column this update's row touches, or the
-    // users table itself is behind), "last seen" and the whole
-    // online/active-now view freeze with nothing to explain why.
-    void db
-      .update(usersTable)
-      .set({ lastSeenAt: new Date() })
-      .where(eq(usersTable.id, existing.id))
-      .catch((err) => logger.warn({ err, userId: existing.id }, "lastSeenAt update failed"));
+  const loaded: User | undefined =
+    takePreloadedUser(req, clerkId) ??
+    (await db.select().from(usersTable).where(eq(usersTable.clerkId, clerkId)).then(r => r[0]));
+  if (loaded) {
+    let existing: User = loaded;
+    // Throttled (see LAST_SEEN_WRITE_INTERVAL_MS) and fire-and-forget so it
+    // never delays the request, but log a failure — if this silently stops
+    // working (e.g. a schema drift where the production DB is missing a
+    // column this update's row touches, or the users table itself is
+    // behind), "last seen" and the whole online/active-now view freeze with
+    // nothing to explain why.
+    if (shouldWriteLastSeen(existing.id, existing.lastSeenAt)) {
+      const userId = existing.id;
+      void db
+        .update(usersTable)
+        .set({ lastSeenAt: new Date() })
+        .where(eq(usersTable.id, userId))
+        .catch((err) => logger.warn({ err, userId }, "lastSeenAt update failed"));
+    }
 
     // Self-heal a placeholder email left behind by a failed signup-day
     // Clerk fetch (see fetchClerkProfile). Without this, that one failure

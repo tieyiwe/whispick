@@ -19,7 +19,14 @@
 // opt-in-followable pseudonym on purpose (see lib/whispererHandle.ts) — not
 // an anonymity boundary — so surfacing presence there adds nothing an
 // attacker didn't already have.
-export const ONLINE_WINDOW_MS = 5 * 60 * 1000;
+//
+// 10 minutes, not 5: lib/ensureUser.ts only rewrites users.lastSeenAt once
+// the stored value is LAST_SEEN_WRITE_INTERVAL_MS (5 min) old, so an
+// actively-used account's stored value can trail reality by up to that much.
+// The window is that throttle plus the original 5-minute freshness, so
+// "online" still means "active within roughly the last 5-10 minutes" and
+// never drops out between writes.
+export const ONLINE_WINDOW_MS = 10 * 60 * 1000;
 
 export function isOnline(lastSeenAt: Date | null | undefined): boolean {
   if (!lastSeenAt) return false;
