@@ -7,13 +7,11 @@ import { escapeHtml } from "./escapeHtml";
 import { emailReplyNotification } from "./replyEmail";
 import { notifyUser, notifyUserPersisted } from "./push";
 import { logger } from "./logger";
-import { reportSystemError } from "./bugRabbit";
 
-const POLL_INTERVAL_MS = 60_000;
 // Same bounded-sweep reasoning as lib/scheduler.ts's BATCH_LIMIT — this loop
 // awaits a real email send per row sequentially, so an unbounded due-count
 // shouldn't be allowed to make one sweep run indefinitely. Leftover rows are
-// picked up on the next poll, still only 60s away.
+// picked up on the next tick (lib/periodicTick.ts), still only 60s away.
 const BATCH_LIMIT = 100;
 
 // One of 3, 5, or 9 minutes out, chosen at random each time — a discrete
@@ -161,8 +159,7 @@ export async function dispatchDueDeferredNotifications(): Promise<number> {
 
 // Pulled out of startReplyNotificationScheduler so the due-row selection
 // logic (the part that matters for correctness — matching the codebase's
-// other schedulers, none of which are otherwise unit-tested since they're
-// setInterval loops with no seams to fast-forward) can be exercised directly
+// other schedulers' due-row selectors) can be exercised directly
 // in a test without waiting on a real interval or system clock.
 /**
  * Whisps whose recipient tried to whisp a video back and couldn't, past their
@@ -211,106 +208,90 @@ export async function getDueReplyNotifications() {
 // lib/scheduler.ts and lib/reminderScheduler.ts — it needs PUBLIC_APP_URL to
 // build a safe link and leaves due rows queued (not silently dropped) until
 // it's configured.
-export function startReplyNotificationScheduler(): void {
-  setInterval(async () => {
-    try {
-      const due = await getDueReplyNotifications();
+export async function dispatchDueReplyNotifications(): Promise<void> {
+  const due = await getDueReplyNotifications();
 
-      if (due.length === 0) return;
+  if (due.length === 0) return;
 
-      const appUrl = process.env.PUBLIC_APP_URL;
-      if (!appUrl) {
-        logger.warn(
-          { count: due.length },
-          "PUBLIC_APP_URL is not set; deferred reply notifications are due but will stay queued until it's configured",
-        );
-        return;
-      }
+  const appUrl = process.env.PUBLIC_APP_URL;
+  if (!appUrl) {
+    logger.warn(
+      { count: due.length },
+      "PUBLIC_APP_URL is not set; deferred reply notifications are due but will stay queued until it's configured",
+    );
+    return;
+  }
 
-      for (const reply of due) {
-        // Claim first (conditional on still-unnotified) so a sweep that
-        // outruns the poll interval can't re-select this row and email the
-        // sender twice — zero rows updated means another sweep owns it.
-        const claimed = await db
-          .update(whispRepliesTable)
-          .set({ senderNotifiedAt: new Date() })
-          .where(and(eq(whispRepliesTable.id, reply.id), isNull(whispRepliesTable.senderNotifiedAt)))
-          .returning({ id: whispRepliesTable.id });
-        if (claimed.length === 0) continue;
+  for (const reply of due) {
+    // Claim first (conditional on still-unnotified) so a sweep that
+    // outruns the 60s tick can't re-select this row and email the
+    // sender twice — zero rows updated means another sweep owns it.
+    const claimed = await db
+      .update(whispRepliesTable)
+      .set({ senderNotifiedAt: new Date() })
+      .where(and(eq(whispRepliesTable.id, reply.id), isNull(whispRepliesTable.senderNotifiedAt)))
+      .returning({ id: whispRepliesTable.id });
+    if (claimed.length === 0) continue;
 
-        const whisp = await db.select().from(whispsTable).where(eq(whispsTable.id, reply.whispId)).then((r) => r[0]);
+    const whisp = await db.select().from(whispsTable).where(eq(whispsTable.id, reply.whispId)).then((r) => r[0]);
 
-        // Whisp gone (soft-deleted or otherwise unresolvable) — nothing to
-        // notify about; the claim above already stamped it handled.
-        if (!whisp) continue;
+    // Whisp gone (soft-deleted or otherwise unresolvable) — nothing to
+    // notify about; the claim above already stamped it handled.
+    if (!whisp) continue;
 
-        // Persisted, not push-only: a reply is the single most important
-        // thing a sender comes back for, and a push they never received (no
-        // permission granted, offline at the time) would otherwise leave no
-        // trace in the app at all.
-        await notifyUserPersisted(
-          whisp.senderId,
-          "You got a reply 💬",
-          reply.videoUrl ? "Someone whisped a video back to you." : "Someone replied anonymously to your whisp.",
-          `/whisps/${whisp.id}`,
-          "reply",
-        );
-        // After the in-app row exists — lib/replyEmail.ts throttles on it,
-        // and skips anyone who turned reply emails off in Settings.
-        // videoTitle can be a scraped third-party og:title: escaped.
-        const about = whisp.videoTitle ? `your whisp "${escapeHtml(whisp.videoTitle)}"` : "your whisp";
-        void emailReplyNotification(whisp.senderId, {
-          subject: "Someone replied to your whisp",
-          heading: "You got a reply 💬",
-          text: reply.videoUrl ? `Someone whisped a video back to ${about}.` : `Someone replied anonymously to ${about}.`,
-          path: `/whisps/${whisp.id}`,
-          kind: "reply",
-          purpose: "reply_notification",
-          whispId: whisp.id,
-        });
-      }
+    // Persisted, not push-only: a reply is the single most important
+    // thing a sender comes back for, and a push they never received (no
+    // permission granted, offline at the time) would otherwise leave no
+    // trace in the app at all.
+    await notifyUserPersisted(
+      whisp.senderId,
+      "You got a reply 💬",
+      reply.videoUrl ? "Someone whisped a video back to you." : "Someone replied anonymously to your whisp.",
+      `/whisps/${whisp.id}`,
+      "reply",
+    );
+    // After the in-app row exists — lib/replyEmail.ts throttles on it,
+    // and skips anyone who turned reply emails off in Settings.
+    // videoTitle can be a scraped third-party og:title: escaped.
+    const about = whisp.videoTitle ? `your whisp "${escapeHtml(whisp.videoTitle)}"` : "your whisp";
+    void emailReplyNotification(whisp.senderId, {
+      subject: "Someone replied to your whisp",
+      heading: "You got a reply 💬",
+      text: reply.videoUrl ? `Someone whisped a video back to ${about}.` : `Someone replied anonymously to ${about}.`,
+      path: `/whisps/${whisp.id}`,
+      kind: "reply",
+      purpose: "reply_notification",
+      whispId: whisp.id,
+    });
+  }
 
-      logger.info({ count: due.length }, "Dispatched deferred reply notifications");
-    } catch (err) {
-      logger.error({ err }, "Deferred reply notification dispatch failed");
-      reportSystemError(err, "scheduler:replyNotificationScheduler:reply");
-    }
+  logger.info({ count: due.length }, "Dispatched deferred reply notifications");
+}
 
-    // Separate try block: a failure dispatching these must not stop reply
-    // notifications, which matter more, and vice versa.
-    try {
-      const blocked = await getDueVideoReplyRequests();
-      for (const whisp of blocked) {
-        // Same claim-first pattern as above — one notification, ever.
-        const claimed = await db
-          .update(whispsTable)
-          .set({ videoReplyRequestNotifiedAt: new Date() })
-          .where(and(eq(whispsTable.id, whisp.id), isNull(whispsTable.videoReplyRequestNotifiedAt)))
-          .returning({ id: whispsTable.id });
-        if (claimed.length === 0) continue;
-        await notifyUserPersisted(
-          whisp.senderId,
-          "They wanted to whisp a video back 🎬",
-          "Your recipient tried to send a video back but isn't a member yet. Add reply credit to unlock it for them.",
-          `/whisps/${whisp.id}`,
-          "video_reply_request",
-        );
-      }
-      if (blocked.length) {
-        logger.info({ count: blocked.length }, "Dispatched deferred video-reply-request notifications");
-      }
-    } catch (err) {
-      logger.error({ err }, "Deferred video-reply-request dispatch failed");
-      reportSystemError(err, "scheduler:replyNotificationScheduler:videoReplyRequest");
-    }
-
-    // Own try block for the same reason as the one above.
-    try {
-      const count = await dispatchDueDeferredNotifications();
-      if (count) logger.info({ count }, "Dispatched deferred notifications");
-    } catch (err) {
-      logger.error({ err }, "Deferred notification dispatch failed");
-      reportSystemError(err, "scheduler:replyNotificationScheduler:deferred");
-    }
-  }, POLL_INTERVAL_MS);
+// Whisps whose recipient tried to whisp a video back (see getDueVideoReplyRequests).
+// Its own sweep, run separately by lib/periodicTick.ts with its own error
+// handling: a failure dispatching these must not stop reply notifications,
+// which matter more, and vice versa — same isolation the single loop's
+// separate try blocks used to give.
+export async function dispatchDueVideoReplyRequests(): Promise<void> {
+  const blocked = await getDueVideoReplyRequests();
+  for (const whisp of blocked) {
+    // Same claim-first pattern as above — one notification, ever.
+    const claimed = await db
+      .update(whispsTable)
+      .set({ videoReplyRequestNotifiedAt: new Date() })
+      .where(and(eq(whispsTable.id, whisp.id), isNull(whispsTable.videoReplyRequestNotifiedAt)))
+      .returning({ id: whispsTable.id });
+    if (claimed.length === 0) continue;
+    await notifyUserPersisted(
+      whisp.senderId,
+      "They wanted to whisp a video back 🎬",
+      "Your recipient tried to send a video back but isn't a member yet. Add reply credit to unlock it for them.",
+      `/whisps/${whisp.id}`,
+      "video_reply_request",
+    );
+  }
+  if (blocked.length) {
+    logger.info({ count: blocked.length }, "Dispatched deferred video-reply-request notifications");
+  }
 }

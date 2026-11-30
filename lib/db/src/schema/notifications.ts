@@ -43,6 +43,8 @@ export const notificationsTable = pgTable("notifications", {
 }, (table) => [
   index("notifications_target_user_id_idx").on(table.targetUserId),
   index("notifications_deliver_after_idx").on(table.deliverAfter),
+  // lib/dataPrune.ts's retention window scan (created_at < cutoff).
+  index("notifications_created_at_idx").on(table.createdAt),
 ]);
 
 export const insertNotificationSchema = createInsertSchema(notificationsTable).omit({ createdAt: true });

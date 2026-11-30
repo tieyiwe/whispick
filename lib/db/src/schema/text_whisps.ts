@@ -113,6 +113,9 @@ export const textWhispsTable = pgTable("text_whisps", {
 }, (table) => [
   index("text_whisps_sender_id_idx").on(table.senderId),
   index("text_whisps_recipient_user_id_idx").on(table.recipientUserId),
+  // lib/textWhispScheduler.ts's due query and lib/periodicTick.ts's
+  // once-a-minute probe (status = 'scheduled' AND scheduled_at <= now).
+  index("text_whisps_status_scheduled_at_idx").on(table.status, table.scheduledAt),
   // publicToken already gets an index for free from its unique() constraint
   // — no separate index needed, same as whisps.publicToken/invites.publicToken.
 ]);

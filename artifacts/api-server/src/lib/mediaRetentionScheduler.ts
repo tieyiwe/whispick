@@ -1,13 +1,12 @@
 import { db, uploadedVideosTable, usersTable } from "@workspace/db";
 import { eq, and, lte, isNull } from "drizzle-orm";
 import { deleteObject } from "./objectStorage";
+import { forgetCachedObject } from "./mediaServe";
 import { sendEmail, mediaExpiringEmailHtml, mediaExpiredEmailHtml } from "./email";
 import { notifyUserPersisted } from "./push";
 import { UPLOAD_DELETION_WARNING_DAYS } from "./uploads";
 import { logger } from "./logger";
-import { reportSystemError } from "./bugRabbit";
 
-const POLL_INTERVAL_MS = 60 * 60 * 1000; // retention is day-granularity — hourly is plenty
 // Same bounded-sweep reasoning as lib/scheduler.ts's BATCH_LIMIT — both
 // sweeps below loop sequentially (a real email/push per row here, a real
 // object-storage delete there). Leftover rows are picked up next hour.
@@ -17,17 +16,15 @@ const BATCH_LIMIT = 200;
 // warns the owner a couple of days before deletion, then actually deletes
 // the bytes from object storage once expiresAt passes (the DB row stays,
 // flipped to 'expired', so any whisp that referenced it keeps a resolvable —
-// if now-410ing — reference instead of a dangling one).
-export function startMediaRetentionScheduler(): void {
-  setInterval(async () => {
-    try {
-      await warnUpcomingDeletions();
-      await deleteExpiredMedia();
-    } catch (err) {
-      logger.error({ err }, "Media retention sweep failed");
-      reportSystemError(err, "scheduler:mediaRetentionScheduler");
-    }
-  }, POLL_INTERVAL_MS);
+// if now-410ing — reference instead of a dangling one). Retention is
+// day-granularity, so hourly is plenty: lib/periodicTick.ts runs this at most
+// once an hour per instance — and, unlike the 1-hour setInterval it
+// replaced, on an instance's first tick too, since an Autoscale instance
+// rarely lives a full hour (it idles out 15 minutes after its last request)
+// and expired bytes kept sitting in billed App Storage until one did.
+export async function runMediaRetentionSweep(): Promise<void> {
+  await warnUpcomingDeletions();
+  await deleteExpiredMedia();
 }
 
 async function warnUpcomingDeletions(): Promise<void> {
@@ -95,6 +92,8 @@ async function deleteExpiredMedia(): Promise<void> {
   for (const media of due) {
     await deleteObject(media.objectKey);
     if (media.thumbnailObjectKey) await deleteObject(media.thumbnailObjectKey);
+    forgetCachedObject(media.objectKey);
+    forgetCachedObject(media.thumbnailObjectKey);
 
     await db
       .update(uploadedVideosTable)

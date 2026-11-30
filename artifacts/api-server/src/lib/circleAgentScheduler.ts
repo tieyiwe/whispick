@@ -17,5 +17,5 @@ export function startCircleAgentScheduler(): void {
       logger.error({ err }, "Circle content agent sweep failed");
       reportSystemError(err, "scheduler:circleAgentScheduler");
     }
-  }, POLL_INTERVAL_MS);
+  }, POLL_INTERVAL_MS).unref();
 }

@@ -3,6 +3,7 @@ import { eq, and, isNull } from "drizzle-orm";
 import { matchGhostBoostWhisp } from "./matching";
 import { logger } from "./logger";
 import { reportSystemError } from "./bugRabbit";
+import { GHOST_BOOST_ENABLED } from "./plans";
 
 const POLL_INTERVAL_MS = 10 * 60 * 1000; // matching isn't time-critical
 // Same bounded-sweep reasoning as lib/scheduler.ts's BATCH_LIMIT — each
@@ -15,7 +16,13 @@ const BATCH_LIMIT = 100;
 // and groupSendId IS NULL (a fanned-out per-subscriber delivery has
 // groupSendId set to its campaign's id — this excludes those, since they're
 // already 'delivered' and aren't campaigns themselves).
-export function startMatchScheduler(): void {
+//
+// Not started at all while Ghost Boost is paused (GHOST_BOOST_ENABLED in
+// lib/plans.ts): no new campaign can be created then, so every sweep was a
+// guaranteed-empty query every 10 minutes per instance — pure DB-active time.
+// Returns whether it started, for tests.
+export function startMatchScheduler(): boolean {
+  if (!GHOST_BOOST_ENABLED) return false;
   setInterval(async () => {
     try {
       const appUrl = process.env.PUBLIC_APP_URL;
@@ -55,5 +62,6 @@ export function startMatchScheduler(): void {
       logger.error({ err }, "Ghost Boost matching sweep failed");
       reportSystemError(err, "scheduler:matchScheduler");
     }
-  }, POLL_INTERVAL_MS);
+  }, POLL_INTERVAL_MS).unref();
+  return true;
 }

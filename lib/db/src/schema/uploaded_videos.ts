@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, integer } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, integer, index } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 
@@ -29,7 +29,13 @@ export const uploadedVideosTable = pgTable("uploaded_videos", {
   deletionWarnedAt: timestamp("deletion_warned_at", { withTimezone: true }),
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}, (table) => [
+  // lib/mediaRetentionScheduler.ts's warn/delete sweeps (status = 'ready'
+  // AND expires_at <= ...), and every owner-scoped Media Library read
+  // (routes/media.ts's GET / and the owner checks) — neither had an index.
+  index("uploaded_videos_status_expires_at_idx").on(table.status, table.expiresAt),
+  index("uploaded_videos_owner_id_idx").on(table.ownerId),
+]);
 
 export const insertUploadedVideoSchema = createInsertSchema(uploadedVideosTable).omit({ createdAt: true });
 export type InsertUploadedVideo = z.infer<typeof insertUploadedVideoSchema>;

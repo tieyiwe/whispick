@@ -16,5 +16,5 @@ export function startDebateAgentScheduler(): void {
       logger.error({ err }, "Debate topic agent sweep failed");
       reportSystemError(err, "scheduler:debateAgentScheduler");
     }
-  }, POLL_INTERVAL_MS);
+  }, POLL_INTERVAL_MS).unref();
 }

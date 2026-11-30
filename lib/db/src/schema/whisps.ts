@@ -1,4 +1,5 @@
 import { pgTable, text, timestamp, boolean, numeric, integer, index } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 
@@ -204,6 +205,21 @@ export const whispsTable = pgTable("whisps", {
   // routes/whisperGroups.ts's sends detail.
   index("whisps_circle_id_idx").on(table.circleId),
   index("whisps_group_send_id_idx").on(table.groupSendId),
+  // The background sweeps (lib/periodicTick.ts probes all of these once a
+  // minute on every running instance; lib/takeawayScheduler.ts every 30).
+  // Partial indexes on purpose: each only ever holds the handful of rows a
+  // sweep could actually pick up (scheduled-but-unsent, reminder pending,
+  // video-reply notice pending, takeaway pending), so they stay tiny and the
+  // "anything due?" probe is an index lookup instead of a scan of every
+  // whisp ever sent.
+  index("whisps_scheduled_due_idx").on(table.scheduledAt).where(sql`${table.status} = 'scheduled'`),
+  index("whisps_next_reminder_at_idx").on(table.nextReminderAt).where(sql`${table.nextReminderAt} is not null`),
+  index("whisps_video_reply_request_notify_at_idx")
+    .on(table.videoReplyRequestNotifyAt)
+    .where(sql`${table.videoReplyRequestNotifyAt} is not null and ${table.videoReplyRequestNotifiedAt} is null`),
+  index("whisps_takeaway_pending_idx")
+    .on(table.deliveredAt)
+    .where(sql`${table.watchedAt} is null and ${table.aiTakeawayStatus} is null and ${table.deliveryMethod} in ('whisper_link', 'group_whisper')`),
 ]);
 
 export const insertWhispSchema = createInsertSchema(whispsTable).omit({ createdAt: true });

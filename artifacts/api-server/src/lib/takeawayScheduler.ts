@@ -43,5 +43,5 @@ export function startTakeawayScheduler(): void {
       logger.error({ err }, "Takeaway sweep failed");
       reportSystemError(err, "scheduler:takeawayScheduler");
     }
-  }, POLL_INTERVAL_MS);
+  }, POLL_INTERVAL_MS).unref();
 }

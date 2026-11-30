@@ -1,11 +1,7 @@
 import app from "./app";
 import { logger } from "./lib/logger";
 import { recordBugReport, reportSystemError } from "./lib/bugRabbit";
-import { startScheduledWhispDispatcher } from "./lib/scheduler";
-import { startScheduledTextWhispDispatcher } from "./lib/textWhispScheduler";
-import { startReminderDispatcher } from "./lib/reminderScheduler";
-import { startReplyNotificationScheduler } from "./lib/replyNotificationScheduler";
-import { startMediaRetentionScheduler } from "./lib/mediaRetentionScheduler";
+import { startPeriodicTick } from "./lib/periodicTick";
 import { startTakeawayScheduler } from "./lib/takeawayScheduler";
 import { startMatchScheduler } from "./lib/matchScheduler";
 import { startSuggestionAgentScheduler } from "./lib/suggestionAgentScheduler";
@@ -66,11 +62,11 @@ app.listen(port, (err) => {
   logger.info({ port }, "Server listening");
 });
 
-startScheduledWhispDispatcher();
-startScheduledTextWhispDispatcher();
-startReminderDispatcher();
-startReplyNotificationScheduler();
-startMediaRetentionScheduler();
+// One 60s tick drives scheduled whisps/Text Whisps, reminders, deferred
+// notifications, hourly media retention and the daily data prune (see
+// lib/periodicTick.ts). The rest keep their own long timers; Ghost Boost
+// matching and the suggestion agent only start when their feature is on.
+startPeriodicTick();
 startTakeawayScheduler();
 startMatchScheduler();
 startSuggestionAgentScheduler();
