@@ -39,15 +39,32 @@ const MAX_INPUT_PIXELS = 100_000_000;
  * into the pixels first so stripping it doesn't leave the photo sideways.
  * animated: true keeps every frame of a GIF/animated WebP.
  *
+ * Also caps the long edge at `maxEdge` (never upscaling) and encodes lossy
+ * formats at quality 80: these bytes are stored in App Storage, downloaded
+ * on every cache miss, sent to every viewer, and (comment images) sent to
+ * the moderation classifier as image input. A full-resolution 12-50MP phone
+ * photo at q90 was several MB for something rendered a few hundred pixels
+ * wide; q80 is visually indistinguishable at these sizes.
+ *
  * Returns null if the bytes can't be decoded — callers must treat that as a
  * rejection, never fall back to storing the original.
  */
-export async function reencodeImage(buffer: Buffer, mimeType: string): Promise<Buffer | null> {
+export const COMMENT_IMAGE_MAX_EDGE = 1280;
+export const THUMBNAIL_MAX_EDGE = 640;
+const LOSSY_QUALITY = 80;
+
+export async function reencodeImage(
+  buffer: Buffer,
+  mimeType: string,
+  { maxEdge = COMMENT_IMAGE_MAX_EDGE }: { maxEdge?: number } = {},
+): Promise<Buffer | null> {
   try {
-    const pipeline = sharp(buffer, { animated: true, limitInputPixels: MAX_INPUT_PIXELS }).rotate();
-    if (mimeType === "image/jpeg") return await pipeline.jpeg({ quality: 90 }).toBuffer();
+    const pipeline = sharp(buffer, { animated: true, limitInputPixels: MAX_INPUT_PIXELS })
+      .rotate()
+      .resize({ width: maxEdge, height: maxEdge, fit: "inside", withoutEnlargement: true });
+    if (mimeType === "image/jpeg") return await pipeline.jpeg({ quality: LOSSY_QUALITY }).toBuffer();
     if (mimeType === "image/png") return await pipeline.png().toBuffer();
-    if (mimeType === "image/webp") return await pipeline.webp({ quality: 90 }).toBuffer();
+    if (mimeType === "image/webp") return await pipeline.webp({ quality: LOSSY_QUALITY }).toBuffer();
     if (mimeType === "image/gif") return await pipeline.gif().toBuffer();
     return null;
   } catch {

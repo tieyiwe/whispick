@@ -16,7 +16,7 @@ import { ipKeyGenerator } from "express-rate-limit";
 import { randomNotifyDelay, scheduleDeferredNotification } from "../lib/replyNotificationScheduler";
 import { requestIp } from "../lib/ensureUser";
 import { isExpired, MAX_REMINDERS } from "../lib/expiration";
-import { downloadObject } from "../lib/objectStorage";
+import { sendStoredObject, commentImageContentType } from "../lib/mediaServe";
 import { generateTakeawayAsync } from "../lib/aiTakeaway";
 import { httpUrlString } from "../lib/safeUrl";
 import { deriveVideoFields, detectPlatform, embedUrlFor } from "../lib/videoMeta";
@@ -674,18 +674,12 @@ router.get("/w/:token/comments/:commentId/image", async (req, res): Promise<void
     return;
   }
 
-  const bytes = await downloadObject(comment.imageObjectKey);
-  if (!bytes) {
-    res.status(404).end();
-    return;
-  }
-
-  const ext = comment.imageObjectKey.split(".").pop() ?? "jpg";
-  const contentType = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : ext === "gif" ? "image/gif" : "image/jpeg";
-  res.setHeader("Content-Type", contentType);
-  res.setHeader("Content-Length", bytes.length.toString());
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.send(bytes);
+  // ETag/304 + private caching — see lib/mediaServe.ts.
+  await sendStoredObject(req, res, {
+    key: comment.imageObjectKey,
+    contentType: commentImageContentType(comment.imageObjectKey),
+    onMissing: () => res.status(404).end(),
+  });
 });
 
 // PATCH /api/public/w/:token/handle — a visitor renames their own anonymous
@@ -874,16 +868,12 @@ router.get("/w/:token/media", async (req, res): Promise<void> => {
     return;
   }
 
-  const bytes = await downloadObject(result.media.objectKey);
-  if (!bytes) {
-    res.status(503).json({ error: "Video storage is temporarily unavailable" });
-    return;
-  }
-
-  res.setHeader("Content-Type", result.media.mimeType);
-  res.setHeader("Content-Length", String(bytes.length));
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.send(bytes);
+  // ETag/304, private caching and Range (206) — see lib/mediaServe.ts.
+  await sendStoredObject(req, res, {
+    key: result.media.objectKey,
+    contentType: result.media.mimeType,
+    onMissing: () => res.status(503).json({ error: "Video storage is temporarily unavailable" }),
+  });
 });
 
 // GET /api/public/w/:token/media/thumbnail
@@ -894,16 +884,11 @@ router.get("/w/:token/media/thumbnail", async (req, res): Promise<void> => {
     return;
   }
 
-  const bytes = await downloadObject(result.media.thumbnailObjectKey);
-  if (!bytes) {
-    res.status(503).json({ error: "Thumbnail storage is temporarily unavailable" });
-    return;
-  }
-
-  res.setHeader("Content-Type", "image/jpeg");
-  res.setHeader("Content-Length", String(bytes.length));
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.send(bytes);
+  await sendStoredObject(req, res, {
+    key: result.media.thumbnailObjectKey,
+    contentType: "image/jpeg",
+    onMissing: () => res.status(503).json({ error: "Thumbnail storage is temporarily unavailable" }),
+  });
 });
 
 // POST /api/public/w/:token/track — tracking pixel

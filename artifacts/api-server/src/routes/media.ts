@@ -7,11 +7,12 @@ import { eq, and, ne, count, desc } from "drizzle-orm";
 import { randomUUID } from "crypto";
 import { requireAuth } from "../lib/auth";
 import { ensureUser } from "../lib/ensureUser";
-import { uploadObject, downloadObject, deleteObject } from "../lib/objectStorage";
+import { uploadObject, deleteObject } from "../lib/objectStorage";
+import { sendStoredObject, forgetCachedObject } from "../lib/mediaServe";
 import { uploadLimiter } from "../lib/rateLimit";
 import { fieldLimitedMemoryStorage } from "../lib/fieldLimitedStorage";
 import { stripVideoMetadata, VideoMetadataError } from "../lib/stripVideoMetadata";
-import { reencodeImage } from "../lib/commentImages";
+import { reencodeImage, THUMBNAIL_MAX_EDGE } from "../lib/commentImages";
 import {
   ALLOWED_UPLOAD_VIDEO_MIME_TYPES,
   MAX_UPLOAD_DURATION_SECONDS,
@@ -146,7 +147,7 @@ router.post(
     // but it's still client-supplied bytes served to the recipient as a JPEG
     // — re-encode so nothing else rides along. Best-effort like the upload
     // itself: an unreadable thumbnail is dropped, never stored as-is.
-    const thumbnailBytes = thumbnail ? await reencodeImage(thumbnail.buffer, "image/jpeg") : null;
+    const thumbnailBytes = thumbnail ? await reencodeImage(thumbnail.buffer, "image/jpeg", { maxEdge: THUMBNAIL_MAX_EDGE }) : null;
 
     const id = randomUUID();
     const ext = EXTENSION_BY_MIME[video.mimetype] ?? "mp4";
@@ -216,6 +217,8 @@ router.delete("/:id", requireAuth, async (req, res): Promise<void> => {
 
   await deleteObject(media.objectKey);
   if (media.thumbnailObjectKey) await deleteObject(media.thumbnailObjectKey);
+  forgetCachedObject(media.objectKey);
+  forgetCachedObject(media.thumbnailObjectKey);
 
   await db
     .update(uploadedVideosTable)
@@ -239,16 +242,12 @@ router.get("/:id/file", requireAuth, async (req, res): Promise<void> => {
     return;
   }
 
-  const bytes = await downloadObject(media!.objectKey);
-  if (!bytes) {
-    res.status(503).json({ error: "Video storage is temporarily unavailable" });
-    return;
-  }
-
-  res.setHeader("Content-Type", media!.mimeType);
-  res.setHeader("Content-Length", String(bytes.length));
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.send(bytes);
+  // ETag/304, private caching and Range (206) — see lib/mediaServe.ts.
+  await sendStoredObject(req, res, {
+    key: media!.objectKey,
+    contentType: media!.mimeType,
+    onMissing: () => res.status(503).json({ error: "Video storage is temporarily unavailable" }),
+  });
 });
 
 // GET /api/media/:id/thumbnail — owner-only
@@ -263,16 +262,11 @@ router.get("/:id/thumbnail", requireAuth, async (req, res): Promise<void> => {
     return;
   }
 
-  const bytes = await downloadObject(media!.thumbnailObjectKey);
-  if (!bytes) {
-    res.status(503).json({ error: "Thumbnail storage is temporarily unavailable" });
-    return;
-  }
-
-  res.setHeader("Content-Type", "image/jpeg");
-  res.setHeader("Content-Length", String(bytes.length));
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.send(bytes);
+  await sendStoredObject(req, res, {
+    key: media!.thumbnailObjectKey,
+    contentType: "image/jpeg",
+    onMissing: () => res.status(503).json({ error: "Thumbnail storage is temporarily unavailable" }),
+  });
 });
 
 export default router;

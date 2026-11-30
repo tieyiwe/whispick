@@ -17,7 +17,7 @@ import { toggleReactionWithNotifyHint, reactionCountsFor, viewerReactionsFor } f
 import { commentImageUpload, storeCommentImage } from "../lib/commentImages";
 import { scheduleDeferredNotification } from "../lib/replyNotificationScheduler";
 import { notifyAdminsOfNewDebateTopic } from "../lib/adminNotify";
-import { downloadObject } from "../lib/objectStorage";
+import { sendStoredObject, commentImageContentType } from "../lib/mediaServe";
 
 const router: IRouter = Router();
 
@@ -624,18 +624,12 @@ router.get("/public/debate-topics/comments/:commentId/image", async (req, res): 
     return;
   }
 
-  const bytes = await downloadObject(comment.imageObjectKey);
-  if (!bytes) {
-    res.status(404).end();
-    return;
-  }
-
-  const ext = comment.imageObjectKey.split(".").pop() ?? "jpg";
-  const contentType = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : ext === "gif" ? "image/gif" : "image/jpeg";
-  res.setHeader("Content-Type", contentType);
-  res.setHeader("Content-Length", bytes.length.toString());
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.send(bytes);
+  // ETag/304 + private caching — see lib/mediaServe.ts.
+  await sendStoredObject(req, res, {
+    key: comment.imageObjectKey,
+    contentType: commentImageContentType(comment.imageObjectKey),
+    onMissing: () => res.status(404).end(),
+  });
 });
 
 // PATCH /api/public/debate-topics/:id/handle — a visitor renames their own
