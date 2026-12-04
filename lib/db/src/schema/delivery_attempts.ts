@@ -34,6 +34,8 @@ export const deliveryAttemptsTable = pgTable("delivery_attempts", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   index("delivery_attempts_whisp_id_idx").on(table.whispId),
+  // lib/dataPrune.ts's retention window scan (created_at < cutoff).
+  index("delivery_attempts_created_at_idx").on(table.createdAt),
 ]);
 
 export const insertDeliveryAttemptSchema = createInsertSchema(deliveryAttemptsTable).omit({ createdAt: true });
